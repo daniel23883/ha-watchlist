@@ -86,6 +86,7 @@ class Title(Details):
     added: str = field(default_factory=_now)
     status_changed: str = field(default_factory=_now)
     progress_changed: str | None = None
+    last_watched: str | None = None  # zuletzt „Eine Folge weiter“, Nachträge zählen nicht
     refreshed: str = field(default_factory=_now)
 
     @property
@@ -120,6 +121,25 @@ class Title(Details):
                 continue
             upcoming = (number, episode + 1 if number == season else 1)
             return upcoming if upcoming <= self.aired else None
+        return None
+
+    @property
+    def remaining(self) -> tuple[int, int]:
+        """Erschienene, noch nicht gesehene Folgen der angefangenen Staffel und weitere Staffeln."""
+        season, episode = self.position
+        last_season, last_episode = self.aired
+        count = last_episode if season == last_season else dict(self.seasons).get(season, 0)
+        later = sum(season < number <= last_season for number, _ in self.seasons)
+        return (max(count - episode, 0), later)
+
+    @property
+    def last_seen(self) -> str | None:
+        """Tag, nach dem „Zuletzt geschaut“ sortiert, None ohne Datum."""
+        if self.status == STATUS_WATCHED:
+            return self.watched
+        if self.status == STATUS_WATCHING and self.last_watched:
+            moment = datetime.fromisoformat(self.last_watched)
+            return dt_util.as_local(moment).date().isoformat()
         return None
 
     @property
@@ -183,6 +203,10 @@ class WatchLibrary:
             raw["id"]: Title(**{k: v for k, v in raw.items() if k in known})
             for raw in data.get("titles", [])
         }
+        for raw in data.get("titles", []):
+            if "last_watched" not in raw and raw.get("status") == STATUS_WATCHING:
+                # Bis Version 0.3.0 nicht gespeichert: die letzte Änderung am Fortschritt gilt.
+                self._titles[raw["id"]].last_watched = raw.get("progress_changed")
         # Gelöschte Benutzer schauen nicht mehr mit.
         existing = {user.id for user in await self.hass.auth.async_get_users()}
         for title in self._titles.values():
@@ -261,6 +285,29 @@ class WatchLibrary:
             default=None,
         )
 
+    def recent(self, user_id: str) -> list[Title]:
+        """Titel mit Datum, der zuletzt geschaute zuerst."""
+        return sorted(
+            (t for t in self.titles_of(user_id) if t.last_seen),
+            key=lambda t: (
+                t.last_seen,
+                t.last_watched if t.status == STATUS_WATCHING else t.status_changed,
+            ),
+            reverse=True,
+        )
+
+    def unfinished(self, user_id: str) -> list[Title]:
+        """Angefangene Serien, von denen erschienene Folgen fehlen, zuletzt geschaute zuerst."""
+        return sorted(
+            (
+                t
+                for t in self.titles_of(user_id)
+                if t.status != STATUS_WATCHLIST and t.season and t.next_episode
+            ),
+            key=lambda t: t.last_watched or t.progress_changed or t.watched or "",
+            reverse=True,
+        )
+
     def watched_in_year(self, user_id: str, year: int, media_type: str) -> list[Title]:
         """In einem Jahr zu Ende gesehene Titel."""
         return [
@@ -284,6 +331,8 @@ class WatchLibrary:
             "finished": title.finished,
             "next_episode": list(following) if following else None,
             "hint": title.hint,
+            "last_seen": title.last_seen,
+            "remaining": list(title.remaining),
             "episode_name": self.episode_name(title, title.position),
             "next_episode_name": self.episode_name(title, following),
         }
@@ -433,18 +482,16 @@ class WatchLibrary:
             if other is None or title.status == STATUS_WATCHLIST:
                 continue
             behind = other.position < title.position
+            if behind:
+                other.season, other.episode = title.position
+                other.progress_changed = _now()
+                other.last_watched = max(other.last_watched or "", title.last_watched or "") or None
             if title.status == STATUS_WATCHED:
-                if behind:
-                    other.season, other.episode = title.position
-                    other.progress_changed = _now()
                 if other.position == title.position:
                     self._finish(other, title.watched)
             elif behind or (
                 other.status == STATUS_WATCHLIST and other.position == title.position
             ):
-                if behind:
-                    other.season, other.episode = title.position
-                    other.progress_changed = _now()
                 self._move(other, STATUS_WATCHING)
 
     def _share_date(self, title: Title, before: str | None) -> None:
@@ -465,7 +512,7 @@ class WatchLibrary:
         if title.media_type != TYPE_TV:
             raise _error("series_only")
         if not season and not episode:
-            title.season = title.episode = None
+            title.season = title.episode = title.last_watched = None
             if title.status == STATUS_WATCHED:
                 self._undo_today(title)
                 self._move(title, STATUS_WATCHING)
@@ -493,7 +540,10 @@ class WatchLibrary:
         following = title.next_episode
         if following is None:
             raise _error("no_next_episode", title=title.title)
-        self.set_progress(title, *following)
+        self._apply_progress(title, *following)
+        title.last_watched = _now()
+        self._share(title)
+        self._changed()
 
     @callback
     def rate(self, title: Title, rating: int | None) -> None:

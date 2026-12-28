@@ -311,8 +311,9 @@ async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_clien
     results = (await send("search", query="das boot"))["result"]["results"]
     assert [r["media_type"] for r in results] == ["movie", "tv", "tv"]
     title = (await send("add", tmdb_id=100, media_type="tv", status="watching"))["result"]["title"]
-    assert events[0] == {"titles": [], "current_id": None, "people": []}
-    assert events[-1]["current_id"] == title["id"]
+    assert events[0] == {"titles": [], "recent": [], "unfinished": [], "people": []}
+    # Noch keine Folge gesehen: in keinem der beiden Blöcke
+    assert (events[-1]["recent"], events[-1]["unfinished"]) == ([], [])
     msg = await send("update", title_id=title["id"], season=2, episode=1, rating=5, notes="Toll")
     assert (msg["result"]["title"]["rating"], msg["result"]["title"]["notes"]) == (5, "Toll")
     msg = await send("add", tmdb_id=100, media_type="tv", status="watching")
@@ -375,6 +376,59 @@ async def test_dates_are_kept(hass, entry, freezer):
         assert library.watched_in_year(film.user_id, year, "movie") == [film]
     library.remove_earlier(film, "2025-03-01")
     assert library.watched_in_year(film.user_id, 2025, "movie") == []
+
+
+async def test_recent_and_unfinished(hass, tmdb, entry, freezer):
+    library = entry.runtime_data
+    freezer.move_to("2026-05-01 12:00:00")
+    show = await add_series(hass)
+    film = await call(hass, "add_title", tmdb_id=200, media_type="movie", status="watched")
+    user = show["user_id"]
+
+    def blocks():
+        return [[t.title for t in block(user)] for block in (library.recent, library.unfinished)]
+
+    # Ein Nachtrag zählt nicht als geschaut
+    title = await call(hass, "set_progress", title="Dark", season=1, episode=1)
+    assert (title["last_seen"], title["remaining"]) == (None, [2, 1])
+    assert blocks() == [["Das Boot"], ["Dark"]]
+    freezer.move_to("2026-05-02 12:00:00")
+    title = await call(hass, "next_episode", title="Dark")
+    assert (title["last_seen"], title["remaining"]) == ("2026-05-02", [1, 1])
+    assert blocks()[0] == ["Dark", "Das Boot"]
+    library.set_watched_date(library.find(user, film["id"]), "")
+    assert blocks()[0] == ["Dark"]
+
+    # Zu Ende gesehen, dann erscheint eine neue Staffel
+    title = await call(hass, "set_status", title="Dark", status="watched")
+    assert (title["remaining"], blocks()) == ([0, 0], [["Dark"], []])
+    answer(
+        tmdb,
+        seasons=series()["seasons"] + [{"season_number": 3, "episode_count": 8}],
+        last_episode_to_air={"season_number": 3, "episode_number": 2},
+    )
+    library.refresh(library.find(user, "Dark"), await library.client.async_details("tv", 100))
+    assert library.find(user, "Dark").remaining == (0, 1)
+    assert blocks()[1] == ["Dark"]
+    title = await call(hass, "next_episode", title="Dark")
+    assert title["remaining"] == [1, 0]
+    await call(hass, "set_status", title="Dark", status="watchlist")
+    assert blocks() == [[], []]
+
+
+async def test_running_series_from_0_3_0_start_with_date(hass, tmdb, hass_storage):
+    old = {
+        **{"id": "a", "user_id": "u", "tmdb_id": 100, "media_type": "tv", "title": "Dark"},
+        **{"status": "watching", "season": 1, "episode": 1, "series_status": "ended"},
+        "progress_changed": "2026-05-01T23:30:00+00:00",
+    }
+    hass_storage["watchlist"] = {"version": 2, "data": {"titles": [old]}}
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    entry = MockConfigEntry(domain=DOMAIN, data={"api_key": API_KEY})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [t.last_seen for t in entry.runtime_data.recent("u")] == ["2026-05-02"]
 
 
 async def test_finishing_new_season_at_once_counts_again(hass, tmdb, entry, freezer):
@@ -454,6 +508,7 @@ async def test_watching_series_together(hass, entry, people):
 
     library.advance(hers)  # egal, wer tippt
     assert mine.position == his.position == (1, 3)
+    assert mine.last_watched == his.last_watched == hers.last_watched is not None
     library.set_progress(mine, 1, 1)  # niemand wird zurückgesetzt
     assert (hers.position, his.position) == ((1, 3), (1, 3))
     library.set_progress(mine, 2, 2)

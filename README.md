@@ -15,6 +15,8 @@ Es ist das Geschwisterchen vom [Bücherschaf](https://github.com/daniel23883/ha-
   und mehreren Genres zugleich.
 - **Eigene Listen für jede Person**, passend zur Anmeldung in Home Assistant.
 - **Zusammen schauen:** Einer trägt ein, bei allen Mitschauenden stimmt der Stand.
+- **Zuletzt geschaut** und **Noch nicht zu Ende:** oben stehen die Titel mit dem neuesten Datum und
+  daneben angefangene Serien, von denen dir erschienene Folgen fehlen.
 - **Fortschritt bei Serien:** zuletzt gesehene Staffel und Folge, mit einem Tipp eine Folge weiter,
   dazu Folgentitel, das Datum der nächsten Folge und ob die Serie läuft, beendet oder abgesetzt ist.
 - **Bewertung** mit 1 bis 5 Sternen für die ganze Serie oder den Film, dazu Notizen und, wenn du magst, das Datum.
@@ -48,6 +50,9 @@ Home Assistant neu starten.
   Erst wenn du weiterschaust, wechselt sie zurück. Die Bewertung bleibt erhalten.
 
 Die Liste lässt sich jederzeit auch von Hand ändern.
+
+Unter „Zuletzt geschaut“ zählt bei Filmen und fertigen Serien „Gesehen am“, bei laufenden Serien der Tag,
+an dem du zuletzt „Eine Folge weiter“ getippt hast. Nachträge ohne Datum erscheinen dort nicht.
 
 Ein „Gesehen am“ geht dabei nicht verloren: Frühere Daten bleiben gespeichert, und die Statistik zählt
 den Titel in jedem Jahr, in dem du ihn beendet hast. Wechselst du noch am selben Tag zurück, gilt das

@@ -80,10 +80,10 @@ def _command(func: _Handler):
 
 
 def _snapshot(library: WatchLibrary, user_id: str, people: dict[str, str]) -> dict[str, Any]:
-    current = library.current_series(user_id)
     return {
         "titles": [library.as_json(title) for title in library.titles_of(user_id)],
-        "current_id": current.id if current else None,
+        "recent": [title.id for title in library.recent(user_id)],
+        "unfinished": [title.id for title in library.unfinished(user_id)],
         "people": [{"id": key, "name": name} for key, name in people.items() if key != user_id],
     }
 

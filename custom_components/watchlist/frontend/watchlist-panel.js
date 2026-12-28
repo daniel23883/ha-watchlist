@@ -31,6 +31,12 @@ const tmdbUrl = (t) => `https://www.themoviedb.org/tv/${t.tmdb_id}${t.season
   ? `/season/${t.season}${t.continuous_numbering ? "" : `/episode/${t.episode}`}` : ""}?language=de-DE`;
 const progressText = (t) => (t.season ? ep(t.season, t.episode) : "Noch nicht begonnen");
 const withName = (text, name) => (name ? `${text} · ${name}` : text);
+// Was von einer angefangenen Serie schon erschienen und noch nicht gesehen ist
+const remainingText = ({ remaining: [episodes, seasons] }) => `Noch ${[
+  episodes ? plural(episodes, "Folge", "Folgen") : "",
+  seasons ? plural(seasons, "Staffel", "Staffeln") : "",
+].filter(Boolean).join(" und ")}`;
+const BLOCK_ROWS = 3;
 const stars = (rating) => "★".repeat(rating) + "☆".repeat(5 - rating);
 const num = (n, digits = 0) => n.toLocaleString("de-DE", { maximumFractionDigits: digits });
 // Datum JJJJ-MM-TT ohne Umweg über die Zeitzone
@@ -87,12 +93,19 @@ const STYLE = `
   .sub { color: var(--secondary-text-color); font-size: 14px; }
   .ttl { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .open { background: none; color: inherit; padding: 0; text-align: left; display: block; width: 100%; border-radius: 8px; }
-  .current { display: flex; gap: 16px; align-items: center; margin-bottom: 16px; }
-  .current .poster { width: 92px; flex: none; }
-  .current .info { flex: 1; min-width: 0; }
-  .current .ttl { font-size: 20px; margin: 2px 0; }
-  .current .big { font-size: 22px; margin: 4px 0; }
-  .current [data-next] { margin: 6px 0; }
+  .blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 16px; margin-bottom: 16px; }
+  .block { container-type: inline-size; min-width: 0; padding: 12px 16px; }
+  .block h2 { margin: 0 0 4px; font-size: 16px; font-weight: 500; }
+  .item { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
+  .item .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+  .item .poster { width: 44px; flex: none; border-radius: 4px; }
+  .item .ph { font-size: 8px; padding: 2px; }
+  .item .info { min-width: 0; }
+  .item .sub { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item > [data-next] { flex: none; padding: 7px 12px; font-size: 14px; }
+  .block > .flat { padding: 6px 0; font-size: 14px; }
+  .slim { display: none; }
+  @container (max-width: 480px) { .wide { display: none; } .slim { display: inline; } }
   .poster {
     aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; position: relative;
     background: var(--secondary-background-color); box-shadow: 0 2px 6px rgba(0, 0, 0, .2);
@@ -225,6 +238,7 @@ class WatchlistPanel extends HTMLElement {
     this._type = "all";
     this._genres = new Set();
     this._genreOpen = false;
+    this._expanded = new Set(); // aufgeklappte Blöcke
     this._names = new Map(); // Folgentitel je Serie und Staffel
     this._dialog = null; // {type: "detail", id} | {type: "add"} | {type: "about"}
     this._unsub = null;
@@ -405,8 +419,7 @@ class WatchlistPanel extends HTMLElement {
     if (this._view === "stats") { this._renderStats(main); return; }
 
     const focusKey = this.shadowRoot.activeElement?.dataset?.key;
-    const { titles, current_id: currentId } = this._data;
-    const current = this._title(currentId);
+    const { titles } = this._data;
     const typed = titles.filter((t) => this._type === "all" || t.media_type === this._type);
     const genres = [...new Set(typed.flatMap((t) => t.genres))].sort((a, b) => a.localeCompare(b, "de"));
     // Ein gewähltes Genre kann mit dem letzten passenden Titel oder dem Wechsel der Art wegfallen
@@ -416,7 +429,7 @@ class WatchlistPanel extends HTMLElement {
 
     const menuScroll = this._$(".menu")?.scrollTop;
     main.innerHTML = `
-      ${current ? this._currentHtml(current) : ""}
+      ${this._blocksHtml()}
       <div class="error" id="main-err" role="alert"></div>
       <div class="chips">
         ${TYPES.map((t) => `<button class="chip ${t.key === this._type ? "active" : ""}" data-type="${t.key}" data-key="type-${t.key}" aria-pressed="${t.key === this._type}">${t.label}</button>`).join("")}
@@ -439,6 +452,11 @@ class WatchlistPanel extends HTMLElement {
     main.querySelectorAll("[data-genre-all]").forEach((el) =>
       el.addEventListener("click", () => { this._genres.clear(); this._genreOpen = false; this._renderMain(); }));
     if (menuScroll) main.querySelector(".menu")?.scrollTo(0, menuScroll);
+    main.querySelectorAll("[data-expand]").forEach((el) =>
+      el.addEventListener("click", () => {
+        if (!this._expanded.delete(el.dataset.expand)) this._expanded.add(el.dataset.expand);
+        this._renderMain();
+      }));
     main.querySelectorAll("[data-tab]").forEach((el) =>
       el.addEventListener("click", () => { this._tab = el.dataset.tab; this._renderMain(); }));
     main.querySelectorAll("[data-open]").forEach((el) =>
@@ -469,21 +487,39 @@ class WatchlistPanel extends HTMLElement {
     this._$("#genre")?.setAttribute("aria-expanded", "false");
   }
 
-  _currentHtml(t) {
+  // Zwei gleich aussehende Blöcke: links nach Datum, rechts angefangene Serien
+  _blocksHtml() {
+    const recent = this._data.recent.map((id) => this._title(id));
+    const shown = new Set(this._visible("recent", recent));
+    const unfinished = this._data.unfinished.map((id) => this._title(id)).filter((t) => !shown.has(t));
+    const blocks = [
+      this._blockHtml("recent", "Zuletzt geschaut", recent, (t) =>
+        [formatDate(t.last_seen), t.status === "watching" ? withName(progressText(t), t.episode_name) : TYPE_LABEL[t.media_type]]),
+      this._blockHtml("unfinished", "Noch nicht zu Ende", unfinished, (t) => [remainingText(t), progressText(t)]),
+    ].join("");
+    return blocks && `<div class="blocks">${blocks}</div>`;
+  }
+
+  _visible(key, titles) {
+    return this._expanded.has(key) ? titles : titles.slice(0, BLOCK_ROWS);
+  }
+
+  _blockHtml(key, heading, titles, hint) {
+    if (!titles.length) return "";
+    const open = this._expanded.has(key);
     return `
-      <div class="card current">
-        <button class="open poster" data-open="${esc(t.id)}" data-key="cur-${esc(t.id)}" aria-label="${esc(t.title)} öffnen">${this._poster(t)}</button>
-        <div class="info">
-          <div class="label">Zuletzt geschaut</div>
-          <div class="ttl">${esc(t.title)}</div>
-          <div class="big">${progressText(t)}</div>
-          ${t.episode_name ? `<div class="sub ep">${esc(t.episode_name)}</div>` : ""}
-          ${t.next_episode
-            ? `<button data-next="${esc(t.id)}" data-key="curnext-${esc(t.id)}">${t.season ? `Eine Folge weiter: ${ep(...t.next_episode)}` : `${ep(...t.next_episode)} gesehen`}</button>`
-            : `<div class="sub">${t.hint ? HINTS[t.hint] : "Noch keine Folge erschienen"}</div>`}
-          ${this._nextHint(t) ? `<div class="sub">${this._nextHint(t)}</div>` : ""}
-        </div>
-      </div>`;
+      <section class="card block">
+        <h2>${heading}</h2>
+        ${this._visible(key, titles).map((t) => `
+          <div class="item">
+            <button class="open" data-open="${esc(t.id)}" data-key="${key}-${esc(t.id)}">
+              <div class="poster">${this._poster(t, "w154")}</div>
+              <div class="info"><div class="ttl">${esc(t.title)}</div><div class="sub">${esc(hint(t).join(" · "))}</div></div>
+            </button>
+            ${t.next_episode ? `<button data-next="${esc(t.id)}" data-key="${key}next-${esc(t.id)}" aria-label="Eine Folge weiter: ${ep(...t.next_episode)}" title="${esc(withName(ep(...t.next_episode), t.next_episode_name))}"><span class="wide">Eine Folge weiter: </span><span class="slim">✓ </span>${ep(...t.next_episode)}</button>` : ""}
+          </div>`).join("")}
+        ${titles.length > BLOCK_ROWS ? `<button class="flat" data-expand="${key}" data-key="${key}-expand" aria-expanded="${open}">${open ? "Weniger anzeigen" : `Alle ${titles.length} anzeigen`}</button>` : ""}
+      </section>`;
   }
 
   _tileHtml(t) {
