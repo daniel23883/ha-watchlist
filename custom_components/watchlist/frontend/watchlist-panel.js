@@ -118,9 +118,12 @@ const STYLE = `
   .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); z-index: 10; display: flex; align-items: center; justify-content: center; padding: 16px; }
   .dialog {
     background: var(--card-background-color, #fff); border-radius: var(--radius); position: relative;
-    width: 100%; max-width: 680px; max-height: 90vh; overflow: auto; padding: 20px;
+    width: 100%; max-width: 680px; max-height: 90vh; overflow: hidden;
+    display: flex; flex-direction: column;
   }
-  .dialog h2 { margin: 0 40px 12px 0; font-size: 20px; font-weight: 500; }
+  .dialog > .body { overflow: auto; min-height: 0; padding: 4px 20px 20px; }
+  .dialog > .footer { flex: none; border-top: 1px solid var(--divider-color); padding: 12px 20px max(12px, env(safe-area-inset-bottom)); }
+  .dialog h2 { flex: none; margin: 0; padding: 20px 60px 8px 20px; font-size: 20px; font-weight: 500; }
   .close { position: absolute; top: 12px; right: 12px; padding: 6px; background: none; color: var(--secondary-text-color); display: inline-flex; }
   .detail { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 20px; }
   .detail > .poster { align-self: start; }
@@ -148,9 +151,10 @@ const STYLE = `
   #p-next { margin-top: 8px; }
   .starpick button { background: none; color: #f5b301; font-size: 30px; padding: 0 3px; line-height: 1.1; }
   .starpick button.off { color: var(--disabled-text-color, #bbb); }
-  .actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; }
+  .actions { display: flex; justify-content: space-between; gap: 8px; }
   .error { color: var(--error-color, #db4437); font-size: 14px; }
   .error:not(:empty) { margin: 8px 0; }
+  .footer .error:not(:empty) { margin: 0 0 8px; }
   .results { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
   .result { display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 8px; border: 1px solid var(--divider-color); background: none; color: inherit; text-align: left; width: 100%; }
   .result:hover { background: var(--secondary-background-color); }
@@ -182,7 +186,10 @@ const STYLE = `
     .grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; }
     .tab { padding: 10px 8px; font-size: 14px; }
     .overlay { padding: 0; align-items: stretch; }
-    .dialog { max-height: none; border-radius: 0; padding: 16px; }
+    .dialog { max-height: none; border-radius: 0; }
+    .dialog h2 { padding: 16px 56px 8px 16px; }
+    .dialog > .body { padding: 4px 16px 16px; }
+    .dialog > .footer { padding-left: 16px; padding-right: 16px; }
     .detail { grid-template-columns: minmax(0, 1fr); }
     .detail > .poster { width: 120px; }
   }
@@ -477,7 +484,7 @@ class WatchlistPanel extends HTMLElement {
     this._histPushed = true;
   }
 
-  _showDialog(state, heading, inner) {
+  _showDialog(state, heading, inner, actions = "") {
     if (!this._dialog) this._returnFocus = this.shadowRoot.activeElement?.dataset?.key;
     this._dialog = state;
     const host = this._$("#dialog");
@@ -486,7 +493,8 @@ class WatchlistPanel extends HTMLElement {
         <div class="dialog" role="dialog" aria-modal="true" aria-label="${esc(heading)}" tabindex="-1">
           <h2>${esc(heading)}</h2>
           <button class="close" aria-label="Schließen" title="Schließen"><ha-icon icon="mdi:close"></ha-icon></button>
-          ${inner}
+          <div class="body">${inner}</div>
+          ${actions ? `<div class="footer"><div class="error" id="err" role="alert"></div><div class="actions">${actions}</div></div>` : ""}
         </div>
       </div>`;
     this._pushHistory();
@@ -542,7 +550,6 @@ class WatchlistPanel extends HTMLElement {
           <div class="sub">${esc(meta)}</div>
           ${this._providersHtml(t)}
           <div class="overview">${esc(t.overview)}</div>
-          <div class="error" id="err" role="alert"></div>
           ${fields}
         </div>
       </div>`;
@@ -611,8 +618,8 @@ class WatchlistPanel extends HTMLElement {
       ${this._titleHtml(t, t.media_type === "tv"
         ? `<div class="section"><h3>Ganze Serie</h3>${whole}</div>
            <div class="section"><h3>Fortschritt</h3><div id="progress"></div></div>`
-        : whole)}
-      <div class="actions"><button class="danger" id="delete">Löschen</button><button id="done">Fertig</button></div>`);
+        : whole)}`,
+      `<button class="danger" id="delete">Löschen</button><button id="done">Fertig</button>`);
     dlg.querySelector("#status").addEventListener("change", (ev) => this._change("update", id, { status: ev.target.value }));
     dlg.querySelector("#watched").addEventListener("change", (ev) => this._change("update", id, { watched: ev.target.value }));
     dlg.querySelector("#watched-today").addEventListener("click", () => this._change("update", id, { watched: today() }));
@@ -770,8 +777,8 @@ class WatchlistPanel extends HTMLElement {
   async _openDraft(result, search) {
     const state = { type: "draft", status: "watchlist", season: 0, episode: 0, rating: 0, watched: "" };
     const back = () => this._openAdd(search);
-    const actions = `<div class="actions"><button class="flat" id="back">Zurück zur Suche</button><button id="save" disabled>Hinzufügen</button></div>`;
-    this._showDialog(state, result.title, `<div class="error" id="err" role="alert"></div><div class="hint" id="loading" role="status">Wird geladen …</div>${actions}`);
+    const actions = `<button class="flat" id="back">Zurück zur Suche</button><button id="save" disabled>Hinzufügen</button>`;
+    this._showDialog(state, result.title, `<div class="hint" id="loading" role="status">Wird geladen …</div>`, actions);
     this._$("#back").addEventListener("click", back);
     let t;
     try {
@@ -784,8 +791,7 @@ class WatchlistPanel extends HTMLElement {
     }
     if (this._dialog !== state) return;
     const dlg = this._showDialog(state, t.title, `
-      ${this._titleHtml(t, `${this._listField(t.media_type)}<div id="extra"></div>`)}
-      ${actions}`);
+      ${this._titleHtml(t, `${this._listField(t.media_type)}<div id="extra"></div>`)}`, actions);
     const extra = dlg.querySelector("#extra");
     const errEl = dlg.querySelector("#err");
     const save = dlg.querySelector("#save");
