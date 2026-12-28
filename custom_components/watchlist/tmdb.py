@@ -1,0 +1,214 @@
+"""Zugriff auf The Movie Database (TMDB)."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+import json
+from typing import Any
+
+import aiohttp
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import dt as dt_util
+
+from .const import TMDB_API_URL, TMDB_LANGUAGE, TYPE_MOVIE, TYPE_TV
+
+_TIMEOUT = aiohttp.ClientTimeout(total=15)
+_MAX_RESULTS = 20
+
+
+class TmdbError(Exception):
+    """TMDB ist nicht erreichbar oder antwortet unerwartet."""
+
+
+class TmdbAuthError(TmdbError):
+    """Der API-Schlüssel wird abgelehnt."""
+
+
+class TmdbNotFoundError(TmdbError):
+    """Den Titel gibt es bei TMDB nicht (mehr)."""
+
+
+@dataclass
+class SearchResult:
+    """Ein Suchtreffer."""
+
+    tmdb_id: int
+    media_type: str
+    title: str
+    original_title: str | None
+    year: int | None
+    overview: str
+    poster_path: str | None
+
+
+@dataclass
+class Details:
+    """Alles, was von TMDB gespeichert wird."""
+
+    tmdb_id: int
+    media_type: str
+    title: str
+    original_title: str | None = None
+    year: int | None = None
+    overview: str = ""
+    poster_path: str | None = None
+    genres: list[str] = field(default_factory=list)
+    runtime: int | None = None
+    # Nur Serien: [Staffelnummer, Anzahl Folgen], ohne Specials
+    seasons: list[list[int]] = field(default_factory=list)
+    last_aired: list[int] | None = None
+    next_air_date: str | None = None
+    next_air_season: int | None = None
+    ended: bool = False
+
+
+def _year(value: str | None) -> int | None:
+    return int(value[:4]) if value and value[:4].isdigit() else None
+
+
+class TmdbClient:
+    """Kleiner Client. Nimmt den API-Schlüssel (v3) oder das Lesetoken (v4)."""
+
+    def __init__(self, hass: HomeAssistant, api_key: str) -> None:
+        """Initialisieren."""
+        self._session = async_get_clientsession(hass)
+        self._api_key = api_key
+
+    async def _get(self, path: str, **params: str) -> dict[str, Any]:
+        headers = {"Accept": "application/json"}
+        if self._api_key.startswith("eyJ"):
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        else:
+            params["api_key"] = self._api_key
+        try:
+            async with self._session.get(
+                f"{TMDB_API_URL}{path}", params=params, headers=headers, timeout=_TIMEOUT
+            ) as resp:
+                if resp.status == 401:
+                    raise TmdbAuthError("TMDB lehnt den API-Schlüssel ab")
+                if resp.status == 404:
+                    raise TmdbNotFoundError(f"Bei TMDB nicht gefunden: {path}")
+                if resp.status != 200:
+                    raise TmdbError(f"TMDB antwortet mit HTTP {resp.status}")
+                data = json.loads(await resp.text())
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            # Nur die Fehlerart nennen: der Text kann die Adresse mit dem Schlüssel enthalten.
+            raise TmdbError(f"TMDB nicht erreichbar ({type(err).__name__})") from None
+        if not isinstance(data, dict):
+            raise TmdbError("TMDB antwortet unerwartet")
+        return data
+
+    async def async_validate(self) -> None:
+        """Schlüssel prüfen."""
+        await self._get("/configuration")
+
+    async def async_search(self, query: str, media_type: str | None = None) -> list[SearchResult]:
+        """Serien und Filme suchen: genaue Titel zuerst, sonst Serien vor Filmen."""
+        types = (media_type,) if media_type else (TYPE_TV, TYPE_MOVIE)
+        answers = await asyncio.gather(
+            *(
+                self._get(
+                    f"/search/{kind}",
+                    query=query,
+                    language=TMDB_LANGUAGE,
+                    include_adult="false",
+                )
+                for kind in types
+            )
+        )
+        limit = _MAX_RESULTS // len(types)
+        results: list[SearchResult] = []
+        for kind, data in zip(types, answers, strict=True):
+            results.extend(_result(kind, raw) for raw in data.get("results", [])[:limit])
+        wanted = query.strip().casefold()
+        return sorted(
+            results,
+            key=lambda r: wanted
+            not in (r.title.casefold(), (r.original_title or "").casefold()),
+        )
+
+    async def async_details(self, media_type: str, tmdb_id: int) -> Details:
+        """Details eines Titels, bei Serien mit Staffeln und Folgen."""
+        data = await self._get(
+            f"/{media_type}/{tmdb_id}",
+            language=TMDB_LANGUAGE,
+            append_to_response="translations",
+        )
+        base = _result(media_type, data)
+        details = Details(
+            tmdb_id=base.tmdb_id,
+            media_type=media_type,
+            title=base.title,
+            original_title=base.original_title,
+            year=base.year,
+            overview=base.overview or _english_overview(data),
+            poster_path=base.poster_path,
+            genres=[g["name"] for g in data.get("genres") or [] if g.get("name")],
+        )
+        if media_type == TYPE_MOVIE:
+            details.runtime = data.get("runtime") or None
+            return details
+
+        details.seasons = sorted(
+            [s["season_number"], s["episode_count"]]
+            for s in data.get("seasons") or []
+            if s.get("season_number") and s.get("episode_count")
+        )
+        details.ended = data.get("status") in ("Ended", "Canceled")
+        if last := data.get("last_episode_to_air"):
+            details.last_aired = await self._last_aired(tmdb_id, last, data.get("seasons") or [])
+        if upcoming := data.get("next_episode_to_air"):
+            details.next_air_date = upcoming.get("air_date") or None
+            details.next_air_season = upcoming.get("season_number")
+        return details
+
+    async def _last_aired(
+        self, tmdb_id: int, last: dict[str, Any], seasons: list[dict[str, Any]]
+    ) -> list[int] | None:
+        """Zuletzt erschienene Folge als [Staffel, Position in der Staffel]."""
+        season, episode = last.get("season_number"), last.get("episode_number")
+        counts = {
+            s["season_number"]: s["episode_count"]
+            for s in seasons
+            if s.get("season_number") and s.get("episode_count")
+        }
+        if season not in counts or not episode:
+            # Zuletzt erschien ein Special: die letzte begonnene Staffel zählt.
+            today = dt_util.now().date().isoformat()
+            started = [
+                s["season_number"]
+                for s in seasons
+                if s.get("season_number") in counts and (s.get("air_date") or "9") <= today
+            ]
+            return [max(started), counts[max(started)]] if started else None
+        if episode > counts[season]:
+            # Manche Serien zählen über Staffeln hinweg weiter: Position nachschlagen.
+            data = await self._get(f"/tv/{tmdb_id}/season/{season}", language=TMDB_LANGUAGE)
+            numbers = [e.get("episode_number") for e in data.get("episodes") or []]
+            episode = numbers.index(episode) + 1 if episode in numbers else counts[season]
+        return [season, min(episode, counts[season])]
+
+
+def _result(media_type: str, raw: dict[str, Any]) -> SearchResult:
+    tv = media_type == TYPE_TV
+    original = raw.get("original_name" if tv else "original_title")
+    return SearchResult(
+        tmdb_id=raw["id"],
+        media_type=media_type,
+        title=raw.get("name" if tv else "title") or original or "Ohne Titel",
+        original_title=original,
+        year=_year(raw.get("first_air_date" if tv else "release_date")),
+        overview=raw.get("overview") or "",
+        poster_path=raw.get("poster_path"),
+    )
+
+
+def _english_overview(data: dict[str, Any]) -> str:
+    """Ersatz, wenn es keine deutsche Beschreibung gibt."""
+    for item in (data.get("translations") or {}).get("translations", []):
+        if item.get("iso_639_1") == "en":
+            return (item.get("data") or {}).get("overview") or ""
+    return ""

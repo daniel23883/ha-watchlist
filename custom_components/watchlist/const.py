@@ -1,0 +1,49 @@
+"""Konstanten für das Sofaschaf."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Final
+
+DOMAIN: Final = "watchlist"
+APP_NAME: Final = "Sofaschaf"
+
+STORAGE_KEY: Final = DOMAIN
+STORAGE_VERSION: Final = 1
+
+STATUS_WATCHLIST: Final = "watchlist"  # Merkliste
+STATUS_WATCHING: Final = "watching"  # Schaue ich gerade (nur Serien)
+STATUS_WATCHED: Final = "watched"  # Gesehen
+STATUSES: Final = (STATUS_WATCHLIST, STATUS_WATCHING, STATUS_WATCHED)
+
+TYPE_TV: Final = "tv"
+TYPE_MOVIE: Final = "movie"
+MEDIA_TYPES: Final = (TYPE_TV, TYPE_MOVIE)
+
+ATTR_TITLE: Final = "title"
+ATTR_TMDB_ID: Final = "tmdb_id"
+ATTR_MEDIA_TYPE: Final = "media_type"
+ATTR_STATUS: Final = "status"
+ATTR_SEASON: Final = "season"
+ATTR_EPISODE: Final = "episode"
+ATTR_RATING: Final = "rating"
+ATTR_DATE: Final = "date"
+
+SERVICE_ADD_TITLE: Final = "add_title"
+SERVICE_SET_STATUS: Final = "set_status"
+SERVICE_SET_PROGRESS: Final = "set_progress"
+SERVICE_NEXT_EPISODE: Final = "next_episode"
+SERVICE_RATE: Final = "rate"
+SERVICE_SET_WATCHED_DATE: Final = "set_watched_date"
+
+SIGNAL_UPDATED: Final = f"{DOMAIN}_updated"
+
+TMDB_API_URL: Final = "https://api.themoviedb.org/3"
+TMDB_LANGUAGE: Final = "de-DE"
+
+# Laufende Serien einmal am Tag abgleichen, beendete einmal pro Woche
+# (gelegentlich kommt doch noch eine Staffel).
+REFRESH_CHECK_INTERVAL: Final = timedelta(hours=1)
+REFRESH_RUNNING: Final = timedelta(hours=23)
+REFRESH_ENDED: Final = timedelta(days=7)
+REFRESH_PAUSE: Final = 0.25  # Sekunden zwischen zwei Abfragen

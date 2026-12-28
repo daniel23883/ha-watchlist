@@ -1,0 +1,217 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Sofaschaf",
+        "description": "Sofaschaf gets titles, descriptions and posters from The Movie Database (TMDB). The key stays in Home Assistant.",
+        "data": {
+          "api_key": "TMDB API key"
+        },
+        "data_description": {
+          "api_key": "API key or read access token from your TMDB account under Settings → API."
+        }
+      },
+      "reconfigure": {
+        "title": "Change TMDB key",
+        "description": "Your lists are kept.",
+        "data": {
+          "api_key": "TMDB API key"
+        },
+        "data_description": {
+          "api_key": "API key or read access token from your TMDB account under Settings → API."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Renew TMDB key",
+        "description": "TMDB rejects the stored key. Please enter a valid one.",
+        "data": {
+          "api_key": "TMDB API key"
+        },
+        "data_description": {
+          "api_key": "API key or read access token from your TMDB account under Settings → API."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "TMDB rejects this key.",
+      "cannot_connect": "TMDB cannot be reached."
+    },
+    "abort": {
+      "single_instance_allowed": "Sofaschaf is already set up.",
+      "reauth_successful": "The key was renewed.",
+      "reconfigure_successful": "The key was changed."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "current_series": {
+        "name": "Current series"
+      },
+      "watchlist": {
+        "name": "Watchlist",
+        "unit_of_measurement": "titles"
+      },
+      "series_this_year": {
+        "name": "Series this year",
+        "unit_of_measurement": "series"
+      },
+      "movies_this_year": {
+        "name": "Movies this year",
+        "unit_of_measurement": "movies"
+      }
+    }
+  },
+  "selector": {
+    "status": {
+      "options": {
+        "watchlist": "Watchlist",
+        "watching": "Watching",
+        "watched": "Watched"
+      }
+    },
+    "media_type": {
+      "options": {
+        "tv": "Series",
+        "movie": "Movie"
+      }
+    }
+  },
+  "services": {
+    "add_title": {
+      "name": "Add title",
+      "description": "Searches TMDB for a series or movie and adds the first match.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "Search term."
+        },
+        "tmdb_id": {
+          "name": "TMDB ID",
+          "description": "Instead of the title, together with the type."
+        },
+        "media_type": {
+          "name": "Type",
+          "description": "Series or movie."
+        },
+        "status": {
+          "name": "List",
+          "description": "The list to add the title to."
+        }
+      }
+    },
+    "set_status": {
+      "name": "Change list",
+      "description": "Moves a title to another list.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "Name (or part of it) or ID of the title."
+        },
+        "status": {
+          "name": "List",
+          "description": "New list."
+        }
+      }
+    },
+    "set_progress": {
+      "name": "Set episode",
+      "description": "Sets the last watched episode of a series. Season 0 and episode 0 reset the progress.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "Name (or part of it) or ID of the title."
+        },
+        "season": {
+          "name": "Season",
+          "description": "Season number."
+        },
+        "episode": {
+          "name": "Episode",
+          "description": "Episode number within the season."
+        }
+      }
+    },
+    "next_episode": {
+      "name": "Next episode",
+      "description": "Advances the last watched episode by one.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "Name (or part of it) or ID of the title."
+        }
+      }
+    },
+    "rate": {
+      "name": "Rate",
+      "description": "Rates a title with 1 to 5 stars (0 removes the rating).",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "Name (or part of it) or ID of the title."
+        },
+        "rating": {
+          "name": "Stars",
+          "description": "0 to 5."
+        }
+      }
+    },
+    "set_watched_date": {
+      "name": "Set watched date",
+      "description": "Sets the date of a watched title. Empty removes it.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "Name (or part of it) or ID of the title."
+        },
+        "date": {
+          "name": "Date",
+          "description": "For example 2026-12-28."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "title_not_found": {
+      "message": "No title found for \"{query}\"."
+    },
+    "title_ambiguous": {
+      "message": "Several titles match \"{query}\". Please be more specific."
+    },
+    "title_exists": {
+      "message": "\"{title}\" is already in your lists."
+    },
+    "tmdb_no_result": {
+      "message": "TMDB finds nothing for \"{query}\"."
+    },
+    "tmdb_failed": {
+      "message": "Request failed: {error}"
+    },
+    "media_type_missing": {
+      "message": "A TMDB ID needs the type (series or movie)."
+    },
+    "series_only": {
+      "message": "Only series have progress."
+    },
+    "movie_not_watching": {
+      "message": "Movies move straight from the watchlist to watched."
+    },
+    "episode_unknown": {
+      "message": "Episode {episode} does not exist."
+    },
+    "no_next_episode": {
+      "message": "There is no further episode of \"{title}\" yet."
+    },
+    "date_only_watched": {
+      "message": "Only watched titles have a watched date."
+    },
+    "date_invalid": {
+      "message": "Invalid date: {date}"
+    },
+    "date_future": {
+      "message": "The date must not be in the future."
+    },
+    "not_loaded": {
+      "message": "Sofaschaf is not loaded."
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "domain": "watchlist",
+  "name": "Sofaschaf",
+  "codeowners": ["@daniel23883"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/daniel23883/ha-watchlist",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/daniel23883/ha-watchlist/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

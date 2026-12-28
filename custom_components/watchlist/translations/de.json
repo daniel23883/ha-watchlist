@@ -1,0 +1,217 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sofaschaf einrichten",
+        "description": "Das Sofaschaf holt Titel, Beschreibungen und Poster von The Movie Database (TMDB). Der Schlüssel bleibt in Home Assistant.",
+        "data": {
+          "api_key": "TMDB-API-Schlüssel"
+        },
+        "data_description": {
+          "api_key": "API-Schlüssel oder Lesetoken aus deinem TMDB-Konto unter Einstellungen → API."
+        }
+      },
+      "reconfigure": {
+        "title": "TMDB-Schlüssel ändern",
+        "description": "Deine Listen bleiben erhalten.",
+        "data": {
+          "api_key": "TMDB-API-Schlüssel"
+        },
+        "data_description": {
+          "api_key": "API-Schlüssel oder Lesetoken aus deinem TMDB-Konto unter Einstellungen → API."
+        }
+      },
+      "reauth_confirm": {
+        "title": "TMDB-Schlüssel erneuern",
+        "description": "TMDB lehnt den gespeicherten Schlüssel ab. Bitte trage einen gültigen ein.",
+        "data": {
+          "api_key": "TMDB-API-Schlüssel"
+        },
+        "data_description": {
+          "api_key": "API-Schlüssel oder Lesetoken aus deinem TMDB-Konto unter Einstellungen → API."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "TMDB lehnt diesen Schlüssel ab.",
+      "cannot_connect": "TMDB ist nicht erreichbar."
+    },
+    "abort": {
+      "single_instance_allowed": "Das Sofaschaf ist bereits eingerichtet.",
+      "reauth_successful": "Der Schlüssel wurde erneuert.",
+      "reconfigure_successful": "Der Schlüssel wurde geändert."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "current_series": {
+        "name": "Aktuelle Serie"
+      },
+      "watchlist": {
+        "name": "Merkliste",
+        "unit_of_measurement": "Titel"
+      },
+      "series_this_year": {
+        "name": "Serien dieses Jahr",
+        "unit_of_measurement": "Serien"
+      },
+      "movies_this_year": {
+        "name": "Filme dieses Jahr",
+        "unit_of_measurement": "Filme"
+      }
+    }
+  },
+  "selector": {
+    "status": {
+      "options": {
+        "watchlist": "Merkliste",
+        "watching": "Schaue ich gerade",
+        "watched": "Gesehen"
+      }
+    },
+    "media_type": {
+      "options": {
+        "tv": "Serie",
+        "movie": "Film"
+      }
+    }
+  },
+  "services": {
+    "add_title": {
+      "name": "Titel hinzufügen",
+      "description": "Sucht eine Serie oder einen Film bei TMDB und fügt den ersten Treffer hinzu.",
+      "fields": {
+        "title": {
+          "name": "Titel",
+          "description": "Suchbegriff."
+        },
+        "tmdb_id": {
+          "name": "TMDB-Kennung",
+          "description": "Statt des Titels, zusammen mit der Art."
+        },
+        "media_type": {
+          "name": "Art",
+          "description": "Serie oder Film."
+        },
+        "status": {
+          "name": "Liste",
+          "description": "In welche Liste der Titel kommt."
+        }
+      }
+    },
+    "set_status": {
+      "name": "Liste ändern",
+      "description": "Verschiebt einen Titel in eine andere Liste.",
+      "fields": {
+        "title": {
+          "name": "Titel",
+          "description": "Name (auch ein Teil davon) oder ID des Titels."
+        },
+        "status": {
+          "name": "Liste",
+          "description": "Neue Liste."
+        }
+      }
+    },
+    "set_progress": {
+      "name": "Folge eintragen",
+      "description": "Trägt die zuletzt gesehene Folge einer Serie ein. Staffel 0 und Folge 0 setzen den Fortschritt zurück.",
+      "fields": {
+        "title": {
+          "name": "Titel",
+          "description": "Name (auch ein Teil davon) oder ID des Titels."
+        },
+        "season": {
+          "name": "Staffel",
+          "description": "Nummer der Staffel."
+        },
+        "episode": {
+          "name": "Folge",
+          "description": "Nummer der Folge in der Staffel."
+        }
+      }
+    },
+    "next_episode": {
+      "name": "Eine Folge weiter",
+      "description": "Zählt die zuletzt gesehene Folge um eins hoch.",
+      "fields": {
+        "title": {
+          "name": "Titel",
+          "description": "Name (auch ein Teil davon) oder ID des Titels."
+        }
+      }
+    },
+    "rate": {
+      "name": "Bewerten",
+      "description": "Bewertet einen Titel mit 1 bis 5 Sternen (0 entfernt die Bewertung).",
+      "fields": {
+        "title": {
+          "name": "Titel",
+          "description": "Name (auch ein Teil davon) oder ID des Titels."
+        },
+        "rating": {
+          "name": "Sterne",
+          "description": "0 bis 5."
+        }
+      }
+    },
+    "set_watched_date": {
+      "name": "„Gesehen am“ setzen",
+      "description": "Setzt das Datum eines gesehenen Titels. Leer löscht es.",
+      "fields": {
+        "title": {
+          "name": "Titel",
+          "description": "Name (auch ein Teil davon) oder ID des Titels."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Zum Beispiel 2026-12-28."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "title_not_found": {
+      "message": "Kein Titel gefunden für „{query}“."
+    },
+    "title_ambiguous": {
+      "message": "Mehrere Titel passen zu „{query}“. Bitte genauer angeben."
+    },
+    "title_exists": {
+      "message": "„{title}“ ist schon in deinen Listen."
+    },
+    "tmdb_no_result": {
+      "message": "TMDB findet nichts zu „{query}“."
+    },
+    "tmdb_failed": {
+      "message": "Abfrage fehlgeschlagen: {error}"
+    },
+    "media_type_missing": {
+      "message": "Zur TMDB-Kennung gehört die Art (Serie oder Film)."
+    },
+    "series_only": {
+      "message": "Einen Fortschritt gibt es nur bei Serien."
+    },
+    "movie_not_watching": {
+      "message": "Filme wechseln direkt von der Merkliste zu „Gesehen“."
+    },
+    "episode_unknown": {
+      "message": "Die Folge {episode} gibt es nicht."
+    },
+    "no_next_episode": {
+      "message": "Von „{title}“ gibt es noch keine weitere Folge."
+    },
+    "date_only_watched": {
+      "message": "„Gesehen am“ gibt es nur bei gesehenen Titeln."
+    },
+    "date_invalid": {
+      "message": "Ungültiges Datum: {date}"
+    },
+    "date_future": {
+      "message": "Das Datum darf nicht in der Zukunft liegen."
+    },
+    "not_loaded": {
+      "message": "Das Sofaschaf ist nicht geladen."
+    }
+  }
+}

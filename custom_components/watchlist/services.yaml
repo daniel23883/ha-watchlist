@@ -1,0 +1,85 @@
+add_title:
+  fields:
+    title:
+      example: "Dark"
+      selector:
+        text:
+    tmdb_id:
+      example: 70523
+      selector:
+        number:
+          min: 1
+          max: 100000000
+          mode: box
+    media_type:
+      selector:
+        select:
+          translation_key: media_type
+          options:
+            - tv
+            - movie
+    status:
+      default: watchlist
+      selector: &status
+        select:
+          translation_key: status
+          options:
+            - watchlist
+            - watching
+            - watched
+
+set_status:
+  fields:
+    title: &title
+      required: true
+      example: "Dark"
+      selector:
+        text:
+    status:
+      required: true
+      selector: *status
+
+set_progress:
+  fields:
+    title: *title
+    season:
+      required: true
+      example: 2
+      selector:
+        number:
+          min: 0
+          max: 1000
+          mode: box
+    episode:
+      required: true
+      example: 4
+      selector:
+        number:
+          min: 0
+          max: 10000
+          mode: box
+
+next_episode:
+  fields:
+    title: *title
+
+rate:
+  fields:
+    title: *title
+    rating:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 5
+          step: 1
+          mode: slider
+
+set_watched_date:
+  fields:
+    title: *title
+    date:
+      required: true
+      example: "2026-12-28"
+      selector:
+        date:

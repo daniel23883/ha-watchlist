@@ -1,0 +1,18 @@
+{
+  "entity": {
+    "sensor": {
+      "current_series": { "default": "mdi:television-play" },
+      "watchlist": { "default": "mdi:bookmark-outline" },
+      "series_this_year": { "default": "mdi:television-classic" },
+      "movies_this_year": { "default": "mdi:movie-open-check" }
+    }
+  },
+  "services": {
+    "add_title": { "service": "mdi:plus-box" },
+    "set_status": { "service": "mdi:playlist-edit" },
+    "set_progress": { "service": "mdi:television-play" },
+    "next_episode": { "service": "mdi:skip-next" },
+    "rate": { "service": "mdi:star" },
+    "set_watched_date": { "service": "mdi:calendar-check" }
+  }
+}

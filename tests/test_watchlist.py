@@ -1,0 +1,273 @@
+"""Tests für Listenlogik, TMDB-Abgleich, Aktionen, WebSocket und Einrichtung."""
+
+from datetime import timedelta
+import logging
+
+import aiohttp
+import pytest
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from homeassistant.components import frontend
+from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
+
+from custom_components.watchlist.const import DOMAIN, TMDB_API_URL
+
+from .conftest import API_KEY, series
+
+
+async def call(hass, action, **data):
+    result = await hass.services.async_call(
+        DOMAIN, action, data, blocking=True, return_response=True
+    )
+    return result["title"]
+
+
+async def add_series(hass, status="watchlist"):
+    return await call(hass, "add_title", tmdb_id=100, media_type="tv", status=status)
+
+
+def answer(tmdb, **changes):
+    """TMDB liefert ab jetzt andere Angaben zur Serie."""
+    tmdb.clear_requests()
+    tmdb.get(f"{TMDB_API_URL}/tv/100", json=series(**changes))
+
+
+async def pass_time(hass, freezer, delta):
+    freezer.tick(delta)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_series_moves_through_lists(hass, entry):
+    title = await add_series(hass)
+    assert title["status"] == "watchlist"
+    assert title["seasons"] == [[1, 3], [2, 2]]
+    assert title["next_episode"] == [1, 1]
+
+    title = await call(hass, "next_episode", title="dark")
+    assert (title["status"], title["season"], title["episode"]) == ("watching", 1, 1)
+    assert title["watched"] is None
+
+    title = await call(hass, "set_progress", title="Dark", season=1, episode=3)
+    assert title["next_episode"] == [2, 1]
+    await call(hass, "next_episode", title="Dark")
+    title = await call(hass, "next_episode", title="Dark")
+    assert (title["status"], title["season"], title["episode"]) == ("watched", 2, 2)
+    assert title["watched"] == dt_util.now().date().isoformat()
+    assert title["hint"] is None
+
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "next_episode", title="Dark")
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "set_progress", title="Dark", season=2, episode=3)
+
+    # Wieder zurückgesetzt: nicht mehr gesehen, kein Datum
+    title = await call(hass, "set_progress", title="Dark", season=0, episode=0)
+    assert (title["status"], title["season"], title["watched"]) == ("watching", None, None)
+
+
+async def test_running_season_stays_in_watching(hass, tmdb, entry, freezer):
+    answer(
+        tmdb,
+        status="Returning Series",
+        last_episode_to_air={"season_number": 2, "episode_number": 1},
+        next_episode_to_air={"season_number": 2, "episode_number": 2, "air_date": "2099-01-01"},
+    )
+    await add_series(hass)
+    title = await call(hass, "set_progress", title="Dark", season=2, episode=1)
+    assert (title["status"], title["hint"]) == ("watching", "up_to_date")
+    assert title["next_episode"] is None
+
+    # Das Finale erscheint: Die Serie wartet auf die letzte Folge
+    answer(tmdb, status="Returning Series")
+    await pass_time(hass, freezer, timedelta(days=1))
+    library = entry.runtime_data
+    assert library.titles[0].status == "watching"
+    assert library.titles[0].next_episode == (2, 2)
+    title = await call(hass, "next_episode", title="Dark")
+    assert title["status"] == "watched"
+
+
+async def test_season_shorter_than_planned(hass, tmdb, entry, freezer):
+    answer(
+        tmdb,
+        status="Returning Series",
+        last_episode_to_air={"season_number": 2, "episode_number": 1},
+    )
+    await add_series(hass)
+    await call(hass, "set_progress", title="Dark", season=2, episode=1)
+    seasons = series()["seasons"][:2] + [{"season_number": 2, "episode_count": 1}]
+    answer(
+        tmdb,
+        status="Returning Series",
+        seasons=seasons,
+        last_episode_to_air={"season_number": 2, "episode_number": 1},
+    )
+    await pass_time(hass, freezer, timedelta(days=1))
+    assert entry.runtime_data.titles[0].status == "watched"
+
+
+async def test_new_season_only_hints(hass, tmdb, entry, freezer):
+    await add_series(hass, "watched")
+    await call(hass, "rate", title="Dark", rating=4)
+    watched = entry.runtime_data.titles[0].watched
+
+    answer(
+        tmdb,
+        status="Returning Series",
+        seasons=series()["seasons"] + [{"season_number": 3, "episode_count": 8}],
+        last_episode_to_air={"season_number": 3, "episode_number": 1},
+        next_episode_to_air={"season_number": 3, "episode_number": 2, "air_date": "2099-01-01"},
+    )
+    await pass_time(hass, freezer, timedelta(days=2))
+    assert not entry.runtime_data.titles[0].hint  # beendete Serien nur wöchentlich
+    await pass_time(hass, freezer, timedelta(days=6))
+    title = entry.runtime_data.titles[0]
+    assert (title.status, title.hint, title.watched) == ("watched", "new_season", watched)
+
+    title = await call(hass, "next_episode", title="Dark")
+    assert (title["status"], title["season"], title["rating"]) == ("watching", 3, 4)
+
+
+async def test_refresh_failure_keeps_data(hass, tmdb, entry, freezer, caplog):
+    await add_series(hass, "watched")
+    tmdb.clear_requests()
+    tmdb.get(f"{TMDB_API_URL}/tv/100", exc=aiohttp.ClientError(f"url?api_key={API_KEY}"))
+    await pass_time(hass, freezer, timedelta(days=8))
+    assert entry.runtime_data.titles[0].seasons == [[1, 3], [2, 2]]
+    assert "Abgleich abgebrochen" in caplog.text
+    ours = [r.getMessage() for r in caplog.records if "watchlist" in r.name]
+    assert not any(API_KEY in message for message in ours)
+
+    tmdb.clear_requests()
+    tmdb.get(f"{TMDB_API_URL}/tv/100", status=401)
+    await pass_time(hass, freezer, timedelta(hours=2))
+    assert [f["context"]["source"] for f in hass.config_entries.flow.async_progress()] == ["reauth"]
+
+
+async def test_continuous_numbering_and_specials(hass, tmdb, entry):
+    answer(
+        tmdb,
+        status="Returning Series",
+        last_episode_to_air={"season_number": 2, "episode_number": 4},
+    )
+    tmdb.get(
+        f"{TMDB_API_URL}/tv/100/season/2",
+        json={"episodes": [{"episode_number": 4}, {"episode_number": 5}]},
+    )
+    assert (await add_series(hass))["last_aired"] == [2, 1]
+    entry.runtime_data.remove(entry.runtime_data.titles[0])
+
+    answer(tmdb, last_episode_to_air={"season_number": 0, "episode_number": 4})
+    assert (await add_series(hass))["last_aired"] == [2, 2]
+
+
+async def test_movie(hass, entry):
+    title = await call(hass, "add_title", title="das boot")  # genauer Titel vor Serien
+    assert (title["media_type"], title["title"]) == ("movie", "Das Boot")
+    assert title["overview"] == "A submarine."
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "set_status", title="Das Boot", status="watching")
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "set_watched_date", title="Das Boot", date="2026-01-01")
+    title = await call(hass, "set_status", title="Das Boot", status="watched")
+    assert title["watched"]
+    title = await call(hass, "set_watched_date", title="Das Boot", date="2020-05-04")
+    assert title["watched"] == "2020-05-04"
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "set_watched_date", title="Das Boot", date="2999-01-01")
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "add_title", tmdb_id=200, media_type="movie")
+
+
+async def test_sensors(hass, entry):
+    await add_series(hass)
+    await call(hass, "add_title", tmdb_id=200, media_type="movie", status="watched")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.sofaschaf_merkliste").state == "1"
+    assert hass.states.get("sensor.sofaschaf_filme_dieses_jahr").state == "1"
+    await call(hass, "next_episode", title="Dark")
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.sofaschaf_aktuelle_serie")
+    assert state.state == "Dark"
+    assert (state.attributes["season"], state.attributes["next_episode"]) == (1, 2)
+
+
+async def test_data_survives_reload(hass, entry):
+    await add_series(hass)
+    await call(hass, "next_episode", title="Dark")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    title = entry.runtime_data.titles[0]
+    assert (title.title, title.position, title.status) == ("Dark", (1, 1), "watching")
+
+
+async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_client):
+    assert hass.data[frontend.DATA_PANELS]["watchlist"].sidebar_title == "Sofaschaf"
+    client = await hass_client()
+    for name in ("watchlist-panel.js", "tmdb.svg"):
+        assert (await client.get(f"/watchlist_static/{name}")).status == 200
+
+    ws = await hass_ws_client(hass)
+    events = []
+    counter = 0
+
+    async def send(kind, **data):
+        nonlocal counter
+        counter += 1
+        await ws.send_json({"id": counter, "type": f"watchlist/{kind}", **data})
+        while True:
+            msg = await ws.receive_json()
+            if msg["type"] == "event":
+                events.append(msg["event"])
+            else:
+                return msg
+
+    assert (await send("subscribe"))["success"]
+    results = (await send("search", query="das boot"))["result"]["results"]
+    assert [r["media_type"] for r in results] == ["movie", "tv", "tv"]
+    title = (await send("add", tmdb_id=100, media_type="tv", status="watching"))["result"]["title"]
+    assert events[0] == {"titles": [], "current_id": None}
+    assert events[-1]["current_id"] == title["id"]
+    msg = await send("update", title_id=title["id"], season=2, episode=1, rating=5, notes="Toll")
+    assert (msg["result"]["title"]["rating"], msg["result"]["title"]["notes"]) == (5, "Toll")
+    msg = await send("add", tmdb_id=100, media_type="tv", status="watching")
+    assert msg["error"]["code"] == "title_exists"
+    assert (await send("next_episode", title_id=title["id"]))["result"]["title"]["status"] == "watched"
+    assert (await send("delete", title_id=title["id"]))["success"]
+    assert entry.runtime_data.titles == []
+    tmdb.clear_requests()
+    tmdb.get(f"{TMDB_API_URL}/search/tv", status=500)
+    msg = await send("search", query="dark", media_type="tv")
+    assert msg["error"]["code"] == "tmdb_failed"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert "watchlist" not in hass.data[frontend.DATA_PANELS]
+
+
+async def test_config_flow(hass, aioclient_mock):
+    url = f"{TMDB_API_URL}/configuration"
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    for mock, error in (({"status": 401}, "invalid_auth"), ({"status": 500}, "cannot_connect")):
+        aioclient_mock.clear_requests()
+        aioclient_mock.get(url, **mock)
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"api_key": "x"})
+        assert flow["errors"] == {"base": error}
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(url, json={})
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"api_key": " key "})
+    assert flow["type"] == "create_entry"
+    assert flow["data"] == {"api_key": "key"}
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
+    )
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"api_key": "eyJtoken"})
+    assert flow["reason"] == "reconfigure_successful"
+    assert entry.data["api_key"] == "eyJtoken"
+    assert aioclient_mock.mock_calls[-1][3]["Authorization"] == "Bearer eyJtoken"
+    await hass.async_block_till_done(wait_background_tasks=True)
