@@ -11,7 +11,7 @@ Es ist das Geschwisterchen vom [Bücherschaf](https://github.com/daniel23883/ha-
 
 ## Funktionen
 
-- **Drei Listen:** „Schaue ich gerade“, „Merkliste“ und „Gesehen“, filterbar nach Serien und Filmen.
+- **Drei Listen:** „Schaue ich gerade“, „Merkliste“ und „Gesehen“, filterbar nach Serien, Filmen und Genre.
 - **Fortschritt bei Serien:** zuletzt gesehene Staffel und Folge, mit einem Tipp eine Folge weiter.
 - **Bewertung** mit 1 bis 5 Sternen für die ganze Serie oder den Film, dazu Notizen und, wenn du magst, das Datum.
 - **Suche** bei TMDB über Serien und Filme zusammen. Ein Tipp auf einen Treffer öffnet den Dialog,

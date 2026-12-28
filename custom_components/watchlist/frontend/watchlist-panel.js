@@ -100,6 +100,8 @@ const STYLE = `
   .tag.new { top: 6px; bottom: auto; background: var(--accent-color, #ff9800); color: #000; font-weight: 500; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
   .chip { background: transparent; color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 16px; padding: 5px 14px; font-size: 14px; }
+  select.genre { width: auto; max-width: 100%; border-radius: 16px; padding: 5px 10px; font-size: 14px; background: var(--card-background-color, #fff); }
+  select.genre.active { border-color: var(--primary-color); color: var(--primary-color); }
   .chip.active { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
   .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--divider-color); margin-bottom: 16px; overflow-x: auto; scrollbar-width: none; }
   .tab { background: none; color: var(--secondary-text-color); border-radius: 0; border-bottom: 2px solid transparent; padding: 10px 12px; white-space: nowrap; }
@@ -194,6 +196,7 @@ class WatchlistPanel extends HTMLElement {
     this._view = "lists";
     this._tab = "watching";
     this._type = "all";
+    this._genre = "";
     this._dialog = null; // {type: "detail", id} | {type: "add"} | {type: "about"}
     this._unsub = null;
     this._ignorePops = 0;
@@ -368,7 +371,11 @@ class WatchlistPanel extends HTMLElement {
     const focusKey = this.shadowRoot.activeElement?.dataset?.key;
     const { titles, current_id: currentId } = this._data;
     const current = this._title(currentId);
-    const visible = titles.filter((t) => this._type === "all" || t.media_type === this._type);
+    const typed = titles.filter((t) => this._type === "all" || t.media_type === this._type);
+    const genres = [...new Set(typed.flatMap((t) => t.genres))].sort((a, b) => a.localeCompare(b, "de"));
+    // Das gewählte Genre kann mit dem letzten passenden Titel oder dem Wechsel der Art wegfallen
+    if (!genres.includes(this._genre)) this._genre = "";
+    const visible = typed.filter((t) => !this._genre || t.genres.includes(this._genre));
     const shelf = this._sorted(visible.filter((t) => t.status === this._tab));
 
     main.innerHTML = `
@@ -376,6 +383,10 @@ class WatchlistPanel extends HTMLElement {
       <div class="error" id="main-err" role="alert"></div>
       <div class="chips">
         ${TYPES.map((t) => `<button class="chip ${t.key === this._type ? "active" : ""}" data-type="${t.key}" data-key="type-${t.key}" aria-pressed="${t.key === this._type}">${t.label}</button>`).join("")}
+        ${genres.length ? `<select class="genre ${this._genre ? "active" : ""}" id="genre" data-key="genre" aria-label="Genre">
+          <option value="">Alle Genres</option>
+          ${genres.map((g) => `<option value="${esc(g)}" ${g === this._genre ? "selected" : ""}>${esc(g)}</option>`).join("")}
+        </select>` : ""}
       </div>
       <div class="tabs">
         ${LISTS.map((l) => `<button class="tab ${l.key === this._tab ? "active" : ""}" data-tab="${l.key}" data-key="tab-${l.key}" aria-pressed="${l.key === this._tab}">${l.label} (${visible.filter((t) => t.status === l.key).length})</button>`).join("")}
@@ -384,6 +395,8 @@ class WatchlistPanel extends HTMLElement {
 
     main.querySelectorAll("[data-type]").forEach((el) =>
       el.addEventListener("click", () => { this._type = el.dataset.type; this._renderMain(); }));
+    main.querySelector("#genre")?.addEventListener("change", (ev) => { this._genre = ev.target.value; this._renderMain(); });
+    main.querySelector("#genre-all")?.addEventListener("click", () => { this._genre = ""; this._renderMain(); });
     main.querySelectorAll("[data-tab]").forEach((el) =>
       el.addEventListener("click", () => { this._tab = el.dataset.tab; this._renderMain(); }));
     main.querySelectorAll("[data-open]").forEach((el) =>
@@ -432,6 +445,9 @@ class WatchlistPanel extends HTMLElement {
   }
 
   _emptyHtml() {
+    if (this._genre) {
+      return `<div class="empty">In dieser Liste gibt es nichts mit dem Genre „${esc(this._genre)}“.<br><button id="genre-all">Alle Genres zeigen</button></div>`;
+    }
     const text = this._tab === "watching"
       ? (this._type === "movie"
         ? "Filme wechseln direkt von der Merkliste zu „Gesehen“."
@@ -823,6 +839,7 @@ class WatchlistPanel extends HTMLElement {
         this._view = "lists";
         this._tab = title.status;
         if (this._type !== title.media_type) this._type = "all";
+        if (!title.genres.includes(this._genre)) this._genre = "";
         this._renderMain();
         if (this._dialog === state) this._closeDialog();
       } catch (err) {
