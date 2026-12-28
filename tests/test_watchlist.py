@@ -12,17 +12,29 @@ from pytest_homeassistant_custom_component.common import (
 
 from homeassistant.components import frontend
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
+from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from custom_components.watchlist.const import DOMAIN, TMDB_API_URL
 
-from .conftest import API_KEY, MOVIE, series
+from .conftest import API_KEY, MOVIE, mock_seasons, series
+
+
+async def admin(hass):
+    """Der angemeldete Benutzer der Tests."""
+    return next(u for u in await hass.auth.async_get_users() if u.is_admin and not u.is_owner)
 
 
 async def call(hass, action, **data):
     result = await hass.services.async_call(
-        DOMAIN, action, data, blocking=True, return_response=True
+        DOMAIN,
+        action,
+        data,
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=(await admin(hass)).id),
     )
     return result["title"]
 
@@ -35,6 +47,7 @@ def answer(tmdb, **changes):
     """TMDB liefert ab jetzt andere Angaben zur Serie."""
     tmdb.clear_requests()
     tmdb.get(f"{TMDB_API_URL}/tv/100", json=series(**changes))
+    mock_seasons(tmdb)
 
 
 async def pass_time(hass, freezer, delta):
@@ -132,6 +145,8 @@ async def test_new_season_only_hints(hass, tmdb, entry, freezer):
 
     title = await call(hass, "next_episode", title="Dark")
     assert (title["status"], title["season"], title["rating"]) == ("watching", 3, 4)
+    # Das alte Datum bleibt für die Statistik erhalten
+    assert (title["watched"], title["finished"]) == (None, [watched])
 
 
 async def test_refresh_failure_keeps_data(hass, tmdb, entry, freezer, caplog):
@@ -151,10 +166,13 @@ async def test_refresh_failure_keeps_data(hass, tmdb, entry, freezer, caplog):
 
 
 async def test_continuous_numbering_and_specials(hass, tmdb, entry):
-    answer(
-        tmdb,
-        status="Returning Series",
-        last_episode_to_air={"season_number": 2, "episode_number": 4},
+    tmdb.clear_requests()
+    tmdb.get(
+        f"{TMDB_API_URL}/tv/100",
+        json=series(
+            status="Returning Series",
+            last_episode_to_air={"season_number": 2, "episode_number": 4},
+        ),
     )
     tmdb.get(
         f"{TMDB_API_URL}/tv/100/season/2",
@@ -206,7 +224,8 @@ async def test_streaming_providers(hass, tmdb, entry, freezer):
     answer(tmdb, **{"watch/providers": offers("Netflix Standard with Ads", "WOW", "Netflix")})
     title = await add_series(hass, "watched")
     assert [p["name"] for p in title["providers"]] == ["Netflix", "WOW"]
-    assert tmdb.mock_calls[-1][1].query["append_to_response"] == "translations,watch/providers"
+    details = [url for _, url, *_ in tmdb.mock_calls if url.path.endswith("/tv/100")]
+    assert details[-1].query["append_to_response"] == "translations,watch/providers"
 
     # Anbieter wechseln: beendete Serien und Filme werden wöchentlich abgeglichen
     answer(tmdb)
@@ -219,13 +238,15 @@ async def test_streaming_providers(hass, tmdb, entry, freezer):
     assert [t.providers for t in entry.runtime_data.titles] == [[], []]
 
 
-async def test_titles_from_first_version_get_providers(hass, tmdb, hass_storage):
+async def test_titles_from_old_versions(hass, tmdb, hass_storage, hass_owner_user):
     old = {"id": "a", "tmdb_id": 100, "media_type": "tv", "title": "Dark", "status": "watched"}
     gone = {"id": "b", "tmdb_id": 999, "media_type": "movie", "title": "Weg", "notes": "Alt"}
     hass_storage["watchlist"] = {"version": 1, "data": {"titles": [old, gone]}}
+    owner = await hass.auth.async_get_owner()
     tmdb.clear_requests()
     tmdb.get(f"{TMDB_API_URL}/tv/100", json=series(**{"watch/providers": offers("Netflix")}))
     tmdb.get(f"{TMDB_API_URL}/movie/999", status=404)
+    mock_seasons(tmdb)
     entry = MockConfigEntry(domain=DOMAIN, data={"api_key": API_KEY})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -233,20 +254,27 @@ async def test_titles_from_first_version_get_providers(hass, tmdb, hass_storage)
     first, second = entry.runtime_data.titles
     assert ([p["name"] for p in first.providers], first.status) == (["Netflix"], "watched")
     assert (second.providers, second.notes) == ([], "Alt")
+    assert (first.user_id, second.user_id) == (owner.id, owner.id)
+    assert (first.series_status, second.series_status) == ("ended", None)
     assert entry.runtime_data.due_for_refresh(dt_util.utcnow()) == []
 
 
 async def test_sensors(hass, entry):
     await add_series(hass)
     await call(hass, "add_title", tmdb_id=200, media_type="movie", status="watched")
-    await hass.async_block_till_done()
-    assert hass.states.get("sensor.sofaschaf_merkliste").state == "1"
-    assert hass.states.get("sensor.sofaschaf_filme_dieses_jahr").state == "1"
+    await hass.async_block_till_done(wait_background_tasks=True)
+    prefix = "sensor.sofaschaf_mock_user"
+    assert hass.states.get(f"{prefix}_merkliste").state == "1"
+    assert hass.states.get(f"{prefix}_filme_dieses_jahr").state == "1"
     await call(hass, "next_episode", title="Dark")
-    await hass.async_block_till_done()
-    state = hass.states.get("sensor.sofaschaf_aktuelle_serie")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(f"{prefix}_aktuelle_serie")
     assert state.state == "Dark"
     assert (state.attributes["season"], state.attributes["next_episode"]) == (1, 2)
+    assert (state.attributes["episode_name"], state.attributes["next_episode_name"]) == (
+        "Geheimnisse",
+        None,
+    )
 
 
 async def test_data_survives_reload(hass, entry):
@@ -283,7 +311,7 @@ async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_clien
     results = (await send("search", query="das boot"))["result"]["results"]
     assert [r["media_type"] for r in results] == ["movie", "tv", "tv"]
     title = (await send("add", tmdb_id=100, media_type="tv", status="watching"))["result"]["title"]
-    assert events[0] == {"titles": [], "current_id": None}
+    assert events[0] == {"titles": [], "current_id": None, "people": []}
     assert events[-1]["current_id"] == title["id"]
     msg = await send("update", title_id=title["id"], season=2, episode=1, rating=5, notes="Toll")
     assert (msg["result"]["title"]["rating"], msg["result"]["title"]["notes"]) == (5, "Toll")
@@ -292,6 +320,9 @@ async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_clien
     assert (await send("next_episode", title_id=title["id"]))["result"]["title"]["status"] == "watched"
     assert (await send("delete", title_id=title["id"]))["success"]
     assert entry.runtime_data.titles == []
+
+    names = (await send("season", tmdb_id=100, season=1))["result"]["names"]
+    assert names == ["Geheimnisse", "", "Lügen"]
 
     # Angaben zum Treffer ansehen speichert nichts
     preview = (await send("details", tmdb_id=100, media_type="tv"))["result"]["title"]
@@ -320,6 +351,170 @@ async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_clien
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert "watchlist" not in hass.data[frontend.DATA_PANELS]
+
+
+async def test_dates_are_kept(hass, entry, freezer):
+    """Frühere „Gesehen am“ bleiben, ein Versehen vom selben Tag nicht."""
+    library = entry.runtime_data
+    freezer.move_to("2025-03-01 12:00:00")
+    await call(hass, "add_title", tmdb_id=200, media_type="movie", status="watched")
+    film = library.titles[0]
+    await call(hass, "set_status", title="Das Boot", status="watchlist")
+    assert film.finished == []
+    await call(hass, "set_status", title="Das Boot", status="watched")
+
+    freezer.move_to("2026-05-01 12:00:00")
+    library.watch_again(film)
+    assert (film.watched, film.earlier) == ("2026-05-01", ["2025-03-01"])
+    # Eine Korrektur ersetzt nur das aktuelle Datum
+    await call(hass, "set_watched_date", title="Das Boot", date="2026-04-30")
+    assert film.finished == ["2025-03-01", "2026-04-30"]
+    await call(hass, "set_status", title="Das Boot", status="watchlist")
+    assert (film.watched, film.finished) == (None, ["2025-03-01", "2026-04-30"])
+    for year in (2025, 2026):
+        assert library.watched_in_year(film.user_id, year, "movie") == [film]
+    library.remove_earlier(film, "2025-03-01")
+    assert library.watched_in_year(film.user_id, 2025, "movie") == []
+
+
+async def test_finishing_new_season_at_once_counts_again(hass, tmdb, entry, freezer):
+    freezer.move_to("2025-03-01 12:00:00")
+    await add_series(hass, "watched")
+    answer(
+        tmdb,
+        seasons=series()["seasons"] + [{"season_number": 3, "episode_count": 1}],
+        last_episode_to_air={"season_number": 3, "episode_number": 1},
+    )
+    freezer.move_to("2026-05-01 12:00:00")
+    await pass_time(hass, freezer, timedelta(hours=1))
+    title = await call(hass, "next_episode", title="Dark")
+    assert (title["status"], title["finished"]) == ("watched", ["2025-03-01", "2026-05-01"])
+
+
+@pytest.fixture
+async def people(hass, entry):
+    """Der Benutzer der Tests und zwei weitere mit Person."""
+    ids = [(await admin(hass)).id]
+    for name in ("Anna", "Ben"):
+        user = await hass.auth.async_create_user(name)
+        await hass.auth.async_create_refresh_token(user, "http://client")
+        hass.states.async_set(
+            f"person.{name.lower()}", "home", {"user_id": user.id, "friendly_name": name}
+        )
+        ids.append(user.id)
+    mqtt = await hass.auth.async_create_user("MQTT")
+    hass.states.async_set("person.mqtt", "unknown", {"user_id": mqtt.id})
+    return ids
+
+
+async def test_lists_are_separate(hass, entry, people, hass_ws_client):
+    me, anna, _ = people
+    library = entry.runtime_data
+    title = await add_series(hass, "watched")
+    other = await call(hass, "add_title", tmdb_id=100, media_type="tv", person="person.anna")
+    assert (title["user_id"], other["user_id"], other["status"]) == (me, anna, "watchlist")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("sensor.sofaschaf_anna_merkliste").state == "1"
+    assert hass.states.get("sensor.sofaschaf_mock_user_merkliste").state == "0"
+
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "watchlist/subscribe"})
+    assert (await ws.receive_json())["success"]
+    snapshot = (await ws.receive_json())["event"]
+    assert [t["id"] for t in snapshot["titles"]] == [title["id"]]
+    assert [p["name"] for p in snapshot["people"]] == ["Anna", "Ben"]  # ohne MQTT
+    # An fremde Titel kommt niemand heran
+    await ws.send_json({"id": 2, "type": "watchlist/delete", "title_id": other["id"]})
+    assert (await ws.receive_json())["error"]["code"] == "title_not_found"
+    await ws.send_json(
+        {"id": 3, "type": "watchlist/update", "title_id": title["id"], "companions": ["x"]}
+    )
+    assert (await ws.receive_json())["error"]["code"] == "person_unknown"
+
+    # Automationen haben keine Anmeldung und müssen die Person nennen
+    data = {"title": "Dark", "rating": 3}
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "rate", data, blocking=True)
+    await hass.services.async_call(DOMAIN, "rate", {**data, "person": "person.anna"}, blocking=True)
+    assert [t.rating for t in library.titles] == [None, 3]
+
+
+async def test_watching_series_together(hass, entry, people):
+    me, anna, ben = people
+    library = entry.runtime_data
+    await add_series(hass)
+    await call(hass, "set_progress", title="Dark", season=1, episode=2)
+    mine = library.titles[0]
+    library.rate(mine, 5)
+    library.set_companions(mine, [anna, ben])
+    hers = library.get_tmdb(anna, "tv", 100)
+    his = library.get_tmdb(ben, "tv", 100)
+    assert (hers.status, hers.position, hers.rating) == ("watching", (1, 2), None)
+    assert set(hers.companions) == {me, ben}
+
+    library.advance(hers)  # egal, wer tippt
+    assert mine.position == his.position == (1, 3)
+    library.set_progress(mine, 1, 1)  # niemand wird zurückgesetzt
+    assert (hers.position, his.position) == ((1, 3), (1, 3))
+    library.set_progress(mine, 2, 2)
+    assert {t.status for t in (mine, hers, his)} == {"watched"}
+    assert hers.watched == mine.watched is not None
+
+    library.set_companions(mine, [ben])
+    assert (mine.companions, his.companions, hers.companions) == ([ben], [me], [])
+    library.set_progress(mine, 0, 0)
+    library.remove(mine)
+    assert his.companions == []
+    assert len(library.titles) == 2
+
+
+async def test_watching_film_together(hass, entry, people, freezer):
+    me, anna, _ = people
+    library = entry.runtime_data
+    freezer.move_to("2025-03-01 12:00:00")
+    await call(
+        hass, "add_title", tmdb_id=200, media_type="movie", status="watched", person="person.anna"
+    )
+    hers = library.titles[0]
+    freezer.move_to("2026-05-01 12:00:00")
+    await call(hass, "add_title", tmdb_id=200, media_type="movie", status="watched")
+    mine = library.get_tmdb(me, "movie", 200)
+    library.set_companions(mine, [anna])
+    assert hers.finished == ["2025-03-01", "2026-05-01"]
+    assert mine.finished == ["2026-05-01"]
+    library.set_watched_date(mine, "2026-04-30")
+    assert hers.finished == ["2025-03-01", "2026-04-30"]
+
+
+async def test_sensors_keep_their_ids(hass, tmdb, hass_storage, hass_owner_user):
+    """Die Sensoren aus 0.2.0 gehen mit Entitäts-ID an den Besitzer über."""
+    owner = await hass.auth.async_get_owner()
+    old = {"id": "a", "tmdb_id": 100, "media_type": "tv", "title": "Dark", "status": "watchlist"}
+    hass_storage["watchlist"] = {"version": 1, "data": {"titles": [old]}}
+    entry = MockConfigEntry(domain=DOMAIN, title="Sofaschaf", data={"api_key": API_KEY})
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, entry.entry_id)}, name="Sofaschaf"
+    )
+    entities = er.async_get(hass)
+    entities.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{entry.entry_id}_watchlist",
+        suggested_object_id="kino_merkliste",
+        config_entry=entry,
+        device_id=device.id,
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("sensor.kino_merkliste").state == "1"
+    assert len(er.async_entries_for_config_entry(entities, entry.entry_id)) == 4
+    assert [d.id for d in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)] == [
+        device.id
+    ]
+    await hass.config_entries.async_unload(entry.entry_id)
+    saved = hass_storage["watchlist"]
+    assert (saved["version"], saved["data"]["titles"][0]["user_id"]) == (2, owner.id)
 
 
 async def test_config_flow(hass, aioclient_mock):

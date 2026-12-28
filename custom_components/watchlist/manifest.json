@@ -1,6 +1,7 @@
 {
   "domain": "watchlist",
   "name": "Sofaschaf",
+  "after_dependencies": ["person"],
   "codeowners": ["@daniel23883"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
@@ -10,5 +11,5 @@
   "issue_tracker": "https://github.com/daniel23883/ha-watchlist/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

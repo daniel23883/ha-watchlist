@@ -27,6 +27,11 @@ add_title:
             - watchlist
             - watching
             - watched
+    person: &person
+      selector:
+        entity:
+          filter:
+            domain: person
 
 set_status:
   fields:
@@ -38,6 +43,7 @@ set_status:
     status:
       required: true
       selector: *status
+    person: *person
 
 set_progress:
   fields:
@@ -58,10 +64,12 @@ set_progress:
           min: 0
           max: 10000
           mode: box
+    person: *person
 
 next_episode:
   fields:
     title: *title
+    person: *person
 
 rate:
   fields:
@@ -74,6 +82,7 @@ rate:
           max: 5
           step: 1
           mode: slider
+    person: *person
 
 set_watched_date:
   fields:
@@ -83,3 +92,4 @@ set_watched_date:
       example: "2026-12-28"
       selector:
         date:
+    person: *person

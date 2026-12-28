@@ -1,5 +1,7 @@
 """Fixtures."""
 
+import re
+
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -57,6 +59,14 @@ def no_pause(monkeypatch):
     monkeypatch.setattr("custom_components.watchlist.REFRESH_PAUSE", 0)
 
 
+def mock_seasons(aioclient_mock):
+    """Folgentitel: Die zweite Folge hat bei TMDB nur einen Platzhalter."""
+    aioclient_mock.get(
+        re.compile(rf"{re.escape(TMDB_API_URL)}/tv/\d+/season/\d+"),
+        json={"episodes": [{"name": "Geheimnisse"}, {"name": "Folge 2"}, {"name": "Lügen"}]},
+    )
+
+
 @pytest.fixture
 def tmdb(aioclient_mock):
     """TMDB mit einer Serie und einem Film."""
@@ -69,11 +79,12 @@ def tmdb(aioclient_mock):
     aioclient_mock.get(
         f"{TMDB_API_URL}/search/movie", json={"results": [{"id": 200, "title": "Das Boot"}]}
     )
+    mock_seasons(aioclient_mock)
     return aioclient_mock
 
 
 @pytest.fixture
-async def entry(hass, tmdb):
+async def entry(hass, tmdb, hass_admin_user):
     """Integration einrichten."""
     await hass.config.async_set_time_zone("Europe/Berlin")
     hass.config.language = "de"

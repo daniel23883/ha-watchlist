@@ -11,11 +11,12 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, MEDIA_TYPES, SIGNAL_UPDATED, STATUSES
 from .library import Title, WatchLibrary, get_library
+from .people import async_get_people
 from .tmdb import TmdbAuthError, TmdbError
 
 type _Handler = Callable[
@@ -27,7 +28,16 @@ type _Handler = Callable[
 @callback
 def async_setup(hass: HomeAssistant) -> None:
     """Befehle registrieren."""
-    for command in (ws_subscribe, ws_search, ws_details, ws_add, ws_update, ws_next, ws_delete):
+    for command in (
+        ws_subscribe,
+        ws_search,
+        ws_details,
+        ws_season,
+        ws_add,
+        ws_update,
+        ws_next,
+        ws_delete,
+    ):
         websocket_api.async_register_command(hass, command)
 
 
@@ -69,30 +79,38 @@ def _command(func: _Handler):
     return wrapper
 
 
-def _snapshot(library: WatchLibrary) -> dict[str, Any]:
-    current = library.current_series
+def _snapshot(library: WatchLibrary, user_id: str, people: dict[str, str]) -> dict[str, Any]:
+    current = library.current_series(user_id)
     return {
-        "titles": [title.as_json() for title in library.titles],
+        "titles": [library.as_json(title) for title in library.titles_of(user_id)],
         "current_id": current.id if current else None,
+        "people": [{"id": key, "name": name} for key, name in people.items() if key != user_id],
     }
 
 
+async def _check_companions(hass: HomeAssistant, library: WatchLibrary, ids: list[str]) -> None:
+    if ids and not set(ids) <= set(await async_get_people(hass, library)):
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="person_unknown")
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
-@callback
-def ws_subscribe(
+@websocket_api.async_response
+async def ws_subscribe(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Alle Titel liefern, danach bei jeder Änderung erneut."""
+    """Die eigenen Titel liefern, danach bei jeder Änderung erneut."""
     try:
         library = get_library(hass)
     except HomeAssistantError:
         connection.send_error(msg["id"], "not_loaded", "Das Sofaschaf ist nicht geladen.")
         return
+    user_id = connection.user.id
+    people = await async_get_people(hass, library)
 
     @callback
     def forward() -> None:
         try:
-            snapshot = _snapshot(get_library(hass))
+            snapshot = _snapshot(get_library(hass), user_id, people)
         except HomeAssistantError:
             return
         connection.send_message(websocket_api.event_message(msg["id"], snapshot))
@@ -101,7 +119,9 @@ def ws_subscribe(
         hass, SIGNAL_UPDATED, forward
     )
     connection.send_result(msg["id"])
-    connection.send_message(websocket_api.event_message(msg["id"], _snapshot(library)))
+    connection.send_message(
+        websocket_api.event_message(msg["id"], _snapshot(library, user_id, people))
+    )
 
 
 @websocket_api.websocket_command(
@@ -129,7 +149,20 @@ async def ws_search(hass, library, connection, msg) -> dict[str, Any]:
 async def ws_details(hass, library, connection, msg) -> dict[str, Any]:
     """Angaben zu einem Suchtreffer, ohne ihn zu speichern."""
     details = await library.client.async_details(msg["media_type"], msg["tmdb_id"])
-    return {"title": Title(**asdict(details)).as_json()}
+    return {"title": library.as_json(Title(**asdict(details)))}
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/season",
+        vol.Required("tmdb_id"): vol.All(int, vol.Range(min=1)),
+        vol.Required("season"): vol.All(int, vol.Range(min=1)),
+    }
+)
+@_command
+async def ws_season(hass, library, connection, msg) -> dict[str, Any]:
+    """Folgentitel einer Staffel für die Auswahl."""
+    return {"names": await library.async_season_names(msg["tmdb_id"], msg["season"])}
 
 
 @websocket_api.websocket_command(
@@ -142,20 +175,24 @@ async def ws_details(hass, library, connection, msg) -> dict[str, Any]:
         vol.Inclusive("episode", "progress"): vol.All(int, vol.Range(min=1)),
         vol.Optional("rating", default=0): vol.All(int, vol.Range(min=0, max=5)),
         vol.Optional("watched", default=""): vol.All(str, vol.Length(max=10)),
+        vol.Optional("companions", default=list): [str],
     }
 )
 @_command
 async def ws_add(hass, library, connection, msg) -> dict[str, Any]:
     """Einen Titel mit den Angaben aus dem Dialog hinzufügen."""
+    await _check_companions(hass, library, msg["companions"])
     details = await library.client.async_details(msg["media_type"], msg["tmdb_id"])
     title = library.add(
+        connection.user.id,
         details,
         msg["status"],
         progress=(msg["season"], msg["episode"]) if "season" in msg else None,
         watched=msg["watched"],
         rating=msg["rating"] or None,
+        companions=msg["companions"],
     )
-    return {"title": title.as_json()}
+    return {"title": library.as_json(title)}
 
 
 @websocket_api.websocket_command(
@@ -167,24 +204,34 @@ async def ws_add(hass, library, connection, msg) -> dict[str, Any]:
         vol.Inclusive("episode", "progress"): vol.All(int, vol.Range(min=0)),
         vol.Optional("rating"): vol.All(int, vol.Range(min=0, max=5)),
         vol.Optional("watched"): vol.All(str, vol.Length(max=10)),
+        vol.Optional("watched_again"): True,
+        vol.Optional("remove_earlier"): str,
+        vol.Optional("companions"): [str],
         vol.Optional("notes"): vol.All(str, vol.Length(max=10000)),
     }
 )
 @_command
 async def ws_update(hass, library, connection, msg) -> dict[str, Any]:
     """Liste, Fortschritt, Bewertung, Datum oder Notizen ändern."""
-    title = library.find(msg["title_id"])
+    title = library.find(connection.user.id, msg["title_id"])
+    if "companions" in msg:
+        await _check_companions(hass, library, msg["companions"])
+        library.set_companions(title, msg["companions"])
     if "status" in msg:
         library.set_status(title, msg["status"])
     if "season" in msg:
         library.set_progress(title, msg["season"], msg["episode"])
     if "watched" in msg:
         library.set_watched_date(title, msg["watched"])
+    if "watched_again" in msg:
+        library.watch_again(title)
+    if "remove_earlier" in msg:
+        library.remove_earlier(title, msg["remove_earlier"])
     if "rating" in msg:
         library.rate(title, msg["rating"] or None)
     if "notes" in msg:
         library.set_notes(title, msg["notes"])
-    return {"title": title.as_json()}
+    return {"title": library.as_json(title)}
 
 
 @websocket_api.websocket_command(
@@ -193,9 +240,9 @@ async def ws_update(hass, library, connection, msg) -> dict[str, Any]:
 @_command
 async def ws_next(hass, library, connection, msg) -> dict[str, Any]:
     """Eine Folge weiter."""
-    title = library.find(msg["title_id"])
+    title = library.find(connection.user.id, msg["title_id"])
     library.advance(title)
-    return {"title": title.as_json()}
+    return {"title": library.as_json(title)}
 
 
 @websocket_api.websocket_command(
@@ -204,4 +251,4 @@ async def ws_next(hass, library, connection, msg) -> dict[str, Any]:
 @_command
 async def ws_delete(hass, library, connection, msg) -> None:
     """Einen Titel löschen."""
-    library.remove(library.find(msg["title_id"]))
+    library.remove(library.find(connection.user.id, msg["title_id"]))

@@ -9,7 +9,7 @@ DOMAIN: Final = "watchlist"
 APP_NAME: Final = "Sofaschaf"
 
 STORAGE_KEY: Final = DOMAIN
-STORAGE_VERSION: Final = 1
+STORAGE_VERSION: Final = 2
 
 STATUS_WATCHLIST: Final = "watchlist"  # Merkliste
 STATUS_WATCHING: Final = "watching"  # Schaue ich gerade (nur Serien)
@@ -20,6 +20,11 @@ TYPE_TV: Final = "tv"
 TYPE_MOVIE: Final = "movie"
 MEDIA_TYPES: Final = (TYPE_TV, TYPE_MOVIE)
 
+SERIES_PLANNED: Final = "planned"
+SERIES_RUNNING: Final = "running"
+SERIES_ENDED: Final = "ended"
+SERIES_CANCELED: Final = "canceled"
+
 ATTR_TITLE: Final = "title"
 ATTR_TMDB_ID: Final = "tmdb_id"
 ATTR_MEDIA_TYPE: Final = "media_type"
@@ -28,6 +33,7 @@ ATTR_SEASON: Final = "season"
 ATTR_EPISODE: Final = "episode"
 ATTR_RATING: Final = "rating"
 ATTR_DATE: Final = "date"
+ATTR_PERSON: Final = "person"
 
 SERVICE_ADD_TITLE: Final = "add_title"
 SERVICE_SET_STATUS: Final = "set_status"
@@ -37,6 +43,7 @@ SERVICE_RATE: Final = "rate"
 SERVICE_SET_WATCHED_DATE: Final = "set_watched_date"
 
 SIGNAL_UPDATED: Final = f"{DOMAIN}_updated"
+SIGNAL_NEW_USER: Final = f"{DOMAIN}_new_user"
 
 TMDB_API_URL: Final = "https://api.themoviedb.org/3"
 TMDB_LANGUAGE: Final = "de-DE"

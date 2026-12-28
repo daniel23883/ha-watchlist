@@ -31,6 +31,7 @@ from .const import (
     ATTR_DATE,
     ATTR_EPISODE,
     ATTR_MEDIA_TYPE,
+    ATTR_PERSON,
     ATTR_RATING,
     ATTR_SEASON,
     ATTR_STATUS,
@@ -50,6 +51,7 @@ from .const import (
     STATUSES,
 )
 from .library import Title, WatchLibrary, get_library
+from .people import async_resolve_user
 from .tmdb import TmdbAuthError, TmdbClient, TmdbError, TmdbNotFoundError
 from .websocket_api import async_setup as async_setup_websocket
 
@@ -65,7 +67,8 @@ FRONTEND_DIR = Path(__file__).parent / "frontend"
 
 type WatchlistConfigEntry = ConfigEntry[WatchLibrary]
 
-_TITLE = {vol.Required(ATTR_TITLE): cv.string}
+_PERSON = {vol.Optional(ATTR_PERSON): cv.entity_domain("person")}
+_TITLE = {vol.Required(ATTR_TITLE): cv.string, **_PERSON}
 _NUMBER = vol.All(vol.Coerce(int), vol.Range(min=0))
 
 ADD_TITLE_SCHEMA = vol.All(
@@ -75,6 +78,7 @@ ADD_TITLE_SCHEMA = vol.All(
             vol.Optional(ATTR_TMDB_ID): vol.All(vol.Coerce(int), vol.Range(min=1)),
             vol.Optional(ATTR_MEDIA_TYPE): vol.In(MEDIA_TYPES),
             vol.Optional(ATTR_STATUS, default=STATUS_WATCHLIST): vol.In(STATUSES),
+            **_PERSON,
         }
     ),
     cv.has_at_least_one_key(ATTR_TITLE, ATTR_TMDB_ID),
@@ -91,6 +95,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def add_title(call: ServiceCall) -> ServiceResponse:
         library = get_library(hass)
+        user_id = await async_resolve_user(hass, library, call.data.get(ATTR_PERSON), call.context)
         media_type = call.data.get(ATTR_MEDIA_TYPE)
         tmdb_id = call.data.get(ATTR_TMDB_ID)
         try:
@@ -115,16 +120,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 translation_key="tmdb_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
-        return {"title": library.add(details, call.data[ATTR_STATUS]).as_json()}
+        title = library.add(user_id, details, call.data[ATTR_STATUS])
+        return {"title": library.as_json(title)}
 
     def on_title(action):
         """Aktion, die einen vorhandenen Titel ändert und ihn zurückgibt."""
 
         async def handler(call: ServiceCall) -> ServiceResponse:
             library = get_library(hass)
-            title = library.find(call.data[ATTR_TITLE])
+            user_id = await async_resolve_user(
+                hass, library, call.data.get(ATTR_PERSON), call.context
+            )
+            title = library.find(user_id, call.data[ATTR_TITLE])
             action(library, title, call.data)
-            return {"title": title.as_json()}
+            return {"title": library.as_json(title)}
 
         return handler
 
@@ -185,7 +194,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: WatchlistConfigEntry) -> bool:
     """Integration einrichten."""
-    library = WatchLibrary(hass, TmdbClient(hass, entry.data[CONF_API_KEY]))
+    library = WatchLibrary(hass, entry, TmdbClient(hass, entry.data[CONF_API_KEY]))
     await library.async_load()
     entry.runtime_data = library
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -234,7 +243,8 @@ async def _async_refresh(hass: HomeAssistant, entry: WatchlistConfigEntry) -> No
     """Fällige Serien mit TMDB abgleichen."""
     library = entry.runtime_data
     due: list[Title] = library.due_for_refresh(dt_util.utcnow())
-    for title in due:
+    # Derselbe Titel bei mehreren Personen braucht nur eine Abfrage.
+    for title in {(t.media_type, t.tmdb_id): t for t in due}.values():
         try:
             details = await library.client.async_details(title.media_type, title.tmdb_id)
         except TmdbAuthError:

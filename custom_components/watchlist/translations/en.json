@@ -96,6 +96,10 @@
         "status": {
           "name": "List",
           "description": "The list to add the title to."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Whose lists to use. Defaults to your own; required in automations once several people use Sofaschaf."
         }
       }
     },
@@ -110,6 +114,10 @@
         "status": {
           "name": "List",
           "description": "New list."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Whose lists to use. Defaults to your own; required in automations once several people use Sofaschaf."
         }
       }
     },
@@ -128,6 +136,10 @@
         "episode": {
           "name": "Episode",
           "description": "Episode number within the season."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Whose lists to use. Defaults to your own; required in automations once several people use Sofaschaf."
         }
       }
     },
@@ -138,6 +150,10 @@
         "title": {
           "name": "Title",
           "description": "Name (or part of it) or ID of the title."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Whose lists to use. Defaults to your own; required in automations once several people use Sofaschaf."
         }
       }
     },
@@ -152,6 +168,10 @@
         "rating": {
           "name": "Stars",
           "description": "0 to 5."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Whose lists to use. Defaults to your own; required in automations once several people use Sofaschaf."
         }
       }
     },
@@ -166,6 +186,10 @@
         "date": {
           "name": "Date",
           "description": "For example 2026-12-28."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Whose lists to use. Defaults to your own; required in automations once several people use Sofaschaf."
         }
       }
     }
@@ -212,6 +236,15 @@
     },
     "not_loaded": {
       "message": "Sofaschaf is not loaded."
+    },
+    "person_missing": {
+      "message": "Please specify the person whose lists to use."
+    },
+    "person_without_login": {
+      "message": "“{person}” has no Home Assistant login."
+    },
+    "person_unknown": {
+      "message": "This person cannot watch along."
     }
   }
 }

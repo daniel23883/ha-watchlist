@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 import json
+import re
 from typing import Any
 
 import aiohttp
@@ -13,10 +14,22 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-from .const import TMDB_API_URL, TMDB_LANGUAGE, TMDB_REGION, TYPE_MOVIE, TYPE_TV
+from .const import (
+    SERIES_CANCELED,
+    SERIES_ENDED,
+    SERIES_PLANNED,
+    SERIES_RUNNING,
+    TMDB_API_URL,
+    TMDB_LANGUAGE,
+    TMDB_REGION,
+    TYPE_MOVIE,
+    TYPE_TV,
+)
 
 _TIMEOUT = aiohttp.ClientTimeout(total=15)
 _MAX_RESULTS = 20
+# Platzhalter, die TMDB ohne deutschen Folgentitel liefert
+_NO_TITLE = re.compile(r"(Folge|Episode) \d+")
 
 
 class TmdbError(Exception):
@@ -65,6 +78,7 @@ class Details:
     next_air_date: str | None = None
     next_air_season: int | None = None
     ended: bool = False
+    series_status: str | None = None  # None: mit einer älteren Version gespeichert
     # TMDB zählt die Folgen über Staffeln hinweg weiter
     continuous_numbering: bool = False
 
@@ -163,6 +177,13 @@ class TmdbClient:
             if s.get("season_number") and s.get("episode_count")
         )
         details.ended = data.get("status") in ("Ended", "Canceled")
+        details.series_status = {
+            "Ended": SERIES_ENDED,
+            "Canceled": SERIES_CANCELED,
+        }.get(
+            data.get("status"),
+            SERIES_RUNNING if data.get("last_episode_to_air") else SERIES_PLANNED,
+        )
         if last := data.get("last_episode_to_air"):
             details.last_aired = await self._last_aired(tmdb_id, last, data.get("seasons") or [])
             details.continuous_numbering = (last.get("episode_number") or 0) > dict(
@@ -172,6 +193,12 @@ class TmdbClient:
             details.next_air_date = upcoming.get("air_date") or None
             details.next_air_season = upcoming.get("season_number")
         return details
+
+    async def async_episode_names(self, tmdb_id: int, season: int) -> list[str]:
+        """Titel aller Folgen einer Staffel, leerer Text ohne eigenen Titel."""
+        data = await self._get(f"/tv/{tmdb_id}/season/{season}", language=TMDB_LANGUAGE)
+        names = [(e.get("name") or "").strip() for e in data.get("episodes") or []]
+        return ["" if _NO_TITLE.fullmatch(name) else name for name in names]
 
     async def _last_aired(
         self, tmdb_id: int, last: dict[str, Any], seasons: list[dict[str, Any]]

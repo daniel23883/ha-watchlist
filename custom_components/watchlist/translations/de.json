@@ -96,6 +96,10 @@
         "status": {
           "name": "Liste",
           "description": "In welche Liste der Titel kommt."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wessen Listen gemeint sind. Ohne Angabe die eigenen; in Automationen nötig, sobald mehrere Personen das Sofaschaf nutzen."
         }
       }
     },
@@ -110,6 +114,10 @@
         "status": {
           "name": "Liste",
           "description": "Neue Liste."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wessen Listen gemeint sind. Ohne Angabe die eigenen; in Automationen nötig, sobald mehrere Personen das Sofaschaf nutzen."
         }
       }
     },
@@ -128,6 +136,10 @@
         "episode": {
           "name": "Folge",
           "description": "Nummer der Folge in der Staffel."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wessen Listen gemeint sind. Ohne Angabe die eigenen; in Automationen nötig, sobald mehrere Personen das Sofaschaf nutzen."
         }
       }
     },
@@ -138,6 +150,10 @@
         "title": {
           "name": "Titel",
           "description": "Name (auch ein Teil davon) oder ID des Titels."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wessen Listen gemeint sind. Ohne Angabe die eigenen; in Automationen nötig, sobald mehrere Personen das Sofaschaf nutzen."
         }
       }
     },
@@ -152,6 +168,10 @@
         "rating": {
           "name": "Sterne",
           "description": "0 bis 5."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wessen Listen gemeint sind. Ohne Angabe die eigenen; in Automationen nötig, sobald mehrere Personen das Sofaschaf nutzen."
         }
       }
     },
@@ -166,6 +186,10 @@
         "date": {
           "name": "Datum",
           "description": "Zum Beispiel 2026-12-28."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wessen Listen gemeint sind. Ohne Angabe die eigenen; in Automationen nötig, sobald mehrere Personen das Sofaschaf nutzen."
         }
       }
     }
@@ -212,6 +236,15 @@
     },
     "not_loaded": {
       "message": "Das Sofaschaf ist nicht geladen."
+    },
+    "person_missing": {
+      "message": "Bitte die Person angeben, um deren Listen es geht."
+    },
+    "person_without_login": {
+      "message": "Zu „{person}“ gehört keine Anmeldung in Home Assistant."
+    },
+    "person_unknown": {
+      "message": "Diese Person kann nicht mitschauen."
     }
   }
 }

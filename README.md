@@ -11,8 +11,12 @@ Es ist das Geschwisterchen vom [Bücherschaf](https://github.com/daniel23883/ha-
 
 ## Funktionen
 
-- **Drei Listen:** „Schaue ich gerade“, „Merkliste“ und „Gesehen“, filterbar nach Serien, Filmen und Genre.
-- **Fortschritt bei Serien:** zuletzt gesehene Staffel und Folge, mit einem Tipp eine Folge weiter.
+- **Drei Listen:** „Schaue ich gerade“, „Merkliste“ und „Gesehen“, filterbar nach Serien, Filmen
+  und mehreren Genres zugleich.
+- **Eigene Listen für jede Person**, passend zur Anmeldung in Home Assistant.
+- **Zusammen schauen:** Einer trägt ein, bei allen Mitschauenden stimmt der Stand.
+- **Fortschritt bei Serien:** zuletzt gesehene Staffel und Folge, mit einem Tipp eine Folge weiter,
+  dazu Folgentitel, das Datum der nächsten Folge und ob die Serie läuft, beendet oder abgesetzt ist.
 - **Bewertung** mit 1 bis 5 Sternen für die ganze Serie oder den Film, dazu Notizen und, wenn du magst, das Datum.
 - **Suche** bei TMDB über Serien und Filme zusammen. Ein Tipp auf einen Treffer öffnet den Dialog,
   in dem du Liste, Folge, Bewertung oder Datum einträgst.
@@ -45,7 +49,28 @@ Home Assistant neu starten.
 
 Die Liste lässt sich jederzeit auch von Hand ändern.
 
+Ein „Gesehen am“ geht dabei nicht verloren: Frühere Daten bleiben gespeichert, und die Statistik zählt
+den Titel in jedem Jahr, in dem du ihn beendet hast. Wechselst du noch am selben Tag zurück, gilt das
+als Versehen und das Datum verfällt.
+
+## Mehrere Personen
+
+Die Listen hängen am Benutzer, der in Home Assistant angemeldet ist. Neue Personen starten mit leeren
+Listen. Einträge aus Version 0.2.0 und älter gehören nach dem Update dem Besitzer der
+Home-Assistant-Installation.
+
+Im Dialog eines Titels legst du unter **Zusammen mit** fest, wer mitschaut. Dort stehen alle Personen
+mit eigener Anmeldung, die sich schon einmal angemeldet haben.
+
+- Jede eingetragene Folge, „Gesehen“ und das Datum gelten bei allen Mitschauenden, egal wer tippt.
+- Sterne und Notizen bleiben persönlich.
+- Fehlt der Titel bei jemandem, kommt er dort dazu. Wer schon weiter ist, wird nicht zurückgesetzt.
+- Person abwählen, und ab dann laufen die Listen wieder getrennt.
+
 ## Sensoren
+
+Jede Person bekommt eigene Sensoren, sobald sie den ersten Titel hat. Sie sind wie alle Entitäten für
+alle Benutzer von Home Assistant sichtbar.
 
 | Sensor | Bedeutung |
 | --- | --- |
@@ -65,10 +90,14 @@ Die Liste lässt sich jederzeit auch von Hand ändern.
 | `watchlist.rate` | 1 bis 5 Sterne vergeben, 0 entfernt die Bewertung |
 | `watchlist.set_watched_date` | „Gesehen am“ eintragen |
 
+Alle Aktionen haben das Feld `person`. Ohne Angabe gelten sie für den, der sie ausführt. Automationen
+laufen ohne Anmeldung und brauchen das Feld, sobald mehrere Personen Listen haben.
+
 ```yaml
 action: watchlist.next_episode
 data:
   title: Dark
+  person: person.anna
 ```
 
 ## Daten

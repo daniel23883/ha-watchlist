@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+import logging
 from typing import Any
 from uuid import uuid4
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -18,6 +21,9 @@ from .const import (
     DOMAIN,
     REFRESH_ENDED,
     REFRESH_RUNNING,
+    SERIES_ENDED,
+    SERIES_RUNNING,
+    SIGNAL_NEW_USER,
     SIGNAL_UPDATED,
     STATUS_WATCHED,
     STATUS_WATCHING,
@@ -27,7 +33,9 @@ from .const import (
     TYPE_MOVIE,
     TYPE_TV,
 )
-from .tmdb import Details, TmdbClient
+from .tmdb import Details, TmdbClient, TmdbError, TmdbNotFoundError
+
+_LOGGER = logging.getLogger(__name__)
 
 _SAVE_DELAY = 1
 
@@ -62,8 +70,9 @@ def _watched_date(value: str) -> str | None:
 
 @dataclass
 class Title(Details):
-    """Eine Serie oder ein Film mit den eigenen Angaben."""
+    """Eine Serie oder ein Film in den Listen einer Person."""
 
+    user_id: str = ""
     id: str = field(default_factory=lambda: uuid4().hex)
     status: str = STATUS_WATCHLIST
     # Zuletzt gesehene Folge
@@ -71,6 +80,8 @@ class Title(Details):
     episode: int | None = None
     rating: int | None = None
     watched: str | None = None  # Datum JJJJ-MM-TT
+    earlier: list[str] = field(default_factory=list)  # frühere „Gesehen am“-Daten
+    companions: list[str] = field(default_factory=list)  # Benutzer, die mitschauen
     notes: str = ""
     added: str = field(default_factory=_now)
     status_changed: str = field(default_factory=_now)
@@ -122,26 +133,47 @@ class Title(Details):
             return "up_to_date"
         return None
 
-    def as_json(self) -> dict[str, Any]:
-        """Für Panel und Service-Antworten, mit abgeleiteten Angaben."""
-        following = self.next_episode
-        return {
-            **asdict(self),
-            "next_episode": list(following) if following else None,
-            "hint": self.hint,
-        }
+    @property
+    def finished(self) -> list[str]:
+        """Alle Tage, an denen der Titel zu Ende gesehen wurde."""
+        return sorted({*self.earlier, *([self.watched] if self.watched else [])})
+
+
+class _Store(Store[dict[str, Any]]):
+    """Speicher mit Übernahme der Daten aus älteren Versionen."""
+
+    async def _async_migrate_func(
+        self, old_major_version: int, old_minor_version: int, old_data: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Bis Version 0.2.0 gab es nur eine Liste. Sie gehört dem Besitzer."""
+        if old_data.get("titles"):
+            owner = await self.hass.auth.async_get_owner()
+            if owner is None:
+                raise HomeAssistantError("Home Assistant hat keinen Besitzer für die Listen")
+            old_data = {
+                **old_data,
+                "titles": [{**raw, "user_id": owner.id} for raw in old_data["titles"]],
+            }
+        return old_data
 
 
 class WatchLibrary:
-    """Hält alle Titel und speichert sie lokal."""
+    """Hält die Titel aller Personen und speichert sie lokal."""
 
-    def __init__(self, hass: HomeAssistant, client: TmdbClient) -> None:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: TmdbClient) -> None:
         """Initialisieren."""
         self.hass = hass
         self.client = client
+        self._entry = entry
         # Fester Name: Die Daten überstehen ein Entfernen und erneutes Einrichten.
-        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store = _Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._titles: dict[str, Title] = {}
+        # Benutzer mit eigenen Listen, auch wenn sie gerade leer sind
+        self._users: list[str] = []
+        # Folgentitel: {TMDB-Kennung: {Staffel: [Titel]}}, Schlüssel als Text wegen JSON
+        self._names: dict[str, dict[str, list[str]]] = {}
+        self._stale_names: set[tuple[int, int]] = set()
+        self._loading_names = False
 
     async def async_load(self) -> None:
         """Titel aus dem Speicher laden."""
@@ -151,15 +183,30 @@ class WatchLibrary:
             raw["id"]: Title(**{k: v for k, v in raw.items() if k in known})
             for raw in data.get("titles", [])
         }
+        # Gelöschte Benutzer schauen nicht mehr mit.
+        existing = {user.id for user in await self.hass.auth.async_get_users()}
+        for title in self._titles.values():
+            title.companions = [u for u in title.companions if u in existing]
+        self._users = list(
+            dict.fromkeys([*data.get("users", []), *(t.user_id for t in self._titles.values())])
+        )
+        self._names = data.get("episode_names", {})
+        self._load_names()
 
     @callback
     def _changed(self) -> None:
         self._store.async_delay_save(self._data_to_save, _SAVE_DELAY)
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        self._load_names()
 
     @callback
     def _data_to_save(self) -> dict[str, Any]:
-        return {"titles": [asdict(title) for title in self._titles.values()]}
+        series = {str(t.tmdb_id) for t in self._titles.values() if t.media_type == TYPE_TV}
+        return {
+            "titles": [asdict(title) for title in self._titles.values()],
+            "users": self._users,
+            "episode_names": {k: v for k, v in self._names.items() if k in series},
+        }
 
     async def async_flush(self) -> None:
         """Ausstehende Änderungen sofort speichern."""
@@ -168,84 +215,172 @@ class WatchLibrary:
     # Lesen -----------------------------------------------------------
 
     @property
+    def users(self) -> list[str]:
+        """Benutzer mit eigenen Listen."""
+        return list(self._users)
+
+    @property
     def titles(self) -> list[Title]:
-        """Alle Titel in Einfügereihenfolge."""
+        """Die Titel aller Personen in Einfügereihenfolge."""
         return list(self._titles.values())
 
-    def by_status(self, status: str) -> list[Title]:
-        """Titel einer Liste."""
-        return [t for t in self._titles.values() if t.status == status]
+    def titles_of(self, user_id: str) -> list[Title]:
+        """Titel einer Person."""
+        return [t for t in self._titles.values() if t.user_id == user_id]
 
-    def get(self, title_id: str) -> Title | None:
-        """Titel per ID."""
-        return self._titles.get(title_id)
+    def by_status(self, user_id: str, status: str) -> list[Title]:
+        """Eine Liste einer Person."""
+        return [t for t in self.titles_of(user_id) if t.status == status]
 
-    def get_tmdb(self, media_type: str, tmdb_id: int) -> Title | None:
-        """Titel per TMDB-Kennung."""
-        for title in self._titles.values():
+    def get_tmdb(self, user_id: str, media_type: str, tmdb_id: int) -> Title | None:
+        """Titel einer Person per TMDB-Kennung."""
+        for title in self.titles_of(user_id):
             if title.media_type == media_type and title.tmdb_id == tmdb_id:
                 return title
         return None
 
-    def find(self, query: str) -> Title:
-        """Titel per ID oder Name (auch Teil des Namens) finden."""
+    def find(self, user_id: str, query: str) -> Title:
+        """Titel einer Person per ID oder Name (auch Teil des Namens) finden."""
         query = query.strip()
-        if query in self._titles:
-            return self._titles[query]
+        titles = self.titles_of(user_id)
         wanted = query.casefold()
-        exact = [t for t in self._titles.values() if t.title.casefold() == wanted]
-        matches = exact or [
-            t for t in self._titles.values() if wanted and wanted in t.title.casefold()
-        ]
+        matches = (
+            [t for t in titles if t.id == query]
+            or [t for t in titles if t.title.casefold() == wanted]
+            or [t for t in titles if wanted and wanted in t.title.casefold()]
+        )
         if len(matches) == 1:
             return matches[0]
         raise _error("title_ambiguous" if matches else "title_not_found", query=query)
 
-    @property
-    def current_series(self) -> Title | None:
+    def current_series(self, user_id: str) -> Title | None:
         """Die zuletzt geschaute Serie."""
         return max(
-            self.by_status(STATUS_WATCHING),
+            self.by_status(user_id, STATUS_WATCHING),
             key=lambda t: t.progress_changed or t.status_changed,
             default=None,
         )
 
-    def watched_in_year(self, year: int, media_type: str) -> list[Title]:
-        """In einem Jahr gesehene Titel."""
+    def watched_in_year(self, user_id: str, year: int, media_type: str) -> list[Title]:
+        """In einem Jahr zu Ende gesehene Titel."""
         return [
             t
-            for t in self.by_status(STATUS_WATCHED)
-            if t.media_type == media_type and t.watched and t.watched[:4] == str(year)
+            for t in self.titles_of(user_id)
+            if t.media_type == media_type and any(d[:4] == str(year) for d in t.finished)
         ]
 
+    def episode_name(self, title: Title, episode: tuple[int, int] | None) -> str | None:
+        """Titel einer Folge, soweit bekannt."""
+        if not episode or not episode[0]:
+            return None
+        names = self._names.get(str(title.tmdb_id), {}).get(str(episode[0]), [])
+        return (names[episode[1] - 1] or None) if episode[1] <= len(names) else None
+
+    def as_json(self, title: Title) -> dict[str, Any]:
+        """Für Panel und Service-Antworten, mit abgeleiteten Angaben."""
+        following = title.next_episode
+        return {
+            **asdict(title),
+            "finished": title.finished,
+            "next_episode": list(following) if following else None,
+            "hint": title.hint,
+            "episode_name": self.episode_name(title, title.position),
+            "next_episode_name": self.episode_name(title, following),
+        }
+
+    # Folgentitel -----------------------------------------------------
+
+    def _names_outdated(self, tmdb_id: int, season: int) -> bool:
+        return (tmdb_id, season) in self._stale_names or str(season) not in self._names.get(
+            str(tmdb_id), {}
+        )
+
+    @callback
+    def _missing_names(self) -> list[tuple[int, int]]:
+        """Staffeln angefangener Serien, deren Folgentitel noch fehlen."""
+        return sorted(
+            {
+                (t.tmdb_id, episode[0])
+                for t in self._titles.values()
+                if t.media_type == TYPE_TV and t.status != STATUS_WATCHLIST
+                for episode in (t.position, t.next_episode)
+                if episode
+                and episode[0]
+                and self._names_outdated(t.tmdb_id, episode[0])
+            }
+        )
+
+    @callback
+    def _load_names(self) -> None:
+        """Fehlende Folgentitel im Hintergrund holen."""
+        if not self._loading_names and self._missing_names():
+            self._loading_names = True
+            self._entry.async_create_background_task(
+                self.hass, self._async_load_names(), f"{DOMAIN}_episode_names"
+            )
+
+    async def _async_load_names(self) -> None:
+        try:
+            while missing := self._missing_names():
+                await self.async_season_names(*missing[0])
+                async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        except TmdbError as err:
+            # Ohne Folgentitel geht es auch, die nächste Änderung versucht es erneut.
+            _LOGGER.debug("Folgentitel nicht geladen: %s", err)
+        finally:
+            self._loading_names = False
+
+    async def async_season_names(self, tmdb_id: int, season: int) -> list[str]:
+        """Folgentitel einer Staffel, aus dem Speicher oder von TMDB."""
+        if self._names_outdated(tmdb_id, season):
+            try:
+                names = await self.client.async_episode_names(tmdb_id, season)
+            except TmdbNotFoundError:
+                names = []
+            self._names.setdefault(str(tmdb_id), {})[str(season)] = names
+            self._stale_names.discard((tmdb_id, season))
+            self._store.async_delay_save(self._data_to_save, _SAVE_DELAY)
+        return self._names[str(tmdb_id)][str(season)]
+
     # Ändern ----------------------------------------------------------
+
+    def _insert(self, title: Title) -> None:
+        self._titles[title.id] = title
+        if title.user_id not in self._users:
+            self._users.append(title.user_id)
+            async_dispatcher_send(self.hass, SIGNAL_NEW_USER, title.user_id)
 
     @callback
     def add(
         self,
+        user_id: str,
         details: Details,
         status: str,
         *,
         progress: tuple[int, int] | None = None,
         watched: str | None = None,
         rating: int | None = None,
+        companions: Iterable[str] = (),
     ) -> Title:
         """Titel hinzufügen. Ohne `watched` gilt heute, ein leerer Text heißt ohne Datum."""
-        if existing := self.get_tmdb(details.media_type, details.tmdb_id):
+        if existing := self.get_tmdb(user_id, details.media_type, details.tmdb_id):
             raise _error("title_exists", title=existing.title)
-        title = Title(**asdict(details), rating=rating)
+        title = Title(**asdict(details), user_id=user_id, rating=rating)
         self._apply_status(title, status)
         if progress:
             self._apply_progress(title, *progress)
         if watched is not None and status == STATUS_WATCHED:
             title.watched = _watched_date(watched)
-        self._titles[title.id] = title
+        self._insert(title)
+        if companions:
+            self._apply_companions(title, companions)
         self._changed()
         return title
 
     @callback
     def remove(self, title: Title) -> None:
-        """Titel löschen."""
+        """Titel löschen, bei Mitschauenden bleibt er."""
+        self._apply_companions(title, ())
         self._titles.pop(title.id, None)
         self._changed()
 
@@ -254,13 +389,77 @@ class WatchLibrary:
         """Titel von Hand in eine andere Liste verschieben."""
         if status != title.status:
             self._apply_status(title, status)
+            self._share(title)
             self._changed()
 
     @callback
     def set_progress(self, title: Title, season: int, episode: int) -> None:
         """Zuletzt gesehene Folge eintragen (0, 0 setzt den Fortschritt zurück)."""
         self._apply_progress(title, season, episode)
+        self._share(title)
         self._changed()
+
+    # Zusammen schauen ------------------------------------------------
+
+    @callback
+    def set_companions(self, title: Title, user_ids: Iterable[str]) -> None:
+        """Festlegen, wer mitschaut. Der Stand gilt sofort bei allen."""
+        self._apply_companions(title, user_ids)
+        self._changed()
+
+    def _apply_companions(self, title: Title, user_ids: Iterable[str]) -> None:
+        wanted = [u for u in dict.fromkeys(user_ids) if u != title.user_id]
+        members = [title]
+        for user_id in wanted:
+            other = self.get_tmdb(user_id, title.media_type, title.tmdb_id)
+            if other is None:
+                details = {key: getattr(title, key) for key in Details.__dataclass_fields__}
+                other = Title(**deepcopy(details), user_id=user_id)
+                self._insert(other)
+            members.append(other)
+        # Wer bisher mit jemandem davon geschaut hat und nicht mehr dabei ist, schaut getrennt.
+        group = {member.user_id for member in members}
+        for left in {u for member in members for u in member.companions} - group:
+            if other := self.get_tmdb(left, title.media_type, title.tmdb_id):
+                other.companions = [u for u in other.companions if u not in group]
+        for member in members:
+            member.companions = [m.user_id for m in members if m is not member]
+        self._share(title)
+
+    def _share(self, title: Title) -> None:
+        """Den eigenen Stand bei allen Mitschauenden eintragen, niemand wird zurückgesetzt."""
+        for user_id in title.companions:
+            other = self.get_tmdb(user_id, title.media_type, title.tmdb_id)
+            if other is None or title.status == STATUS_WATCHLIST:
+                continue
+            behind = other.position < title.position
+            if title.status == STATUS_WATCHED:
+                if behind:
+                    other.season, other.episode = title.position
+                    other.progress_changed = _now()
+                if other.position == title.position:
+                    self._finish(other, title.watched)
+            elif behind or (
+                other.status == STATUS_WATCHLIST and other.position == title.position
+            ):
+                if behind:
+                    other.season, other.episode = title.position
+                    other.progress_changed = _now()
+                self._move(other, STATUS_WATCHING)
+
+    def _share_date(self, title: Title, before: str | None) -> None:
+        """Ein korrigiertes „Gesehen am“ auch bei den Mitschauenden ändern."""
+        for user_id in title.companions:
+            other = self.get_tmdb(user_id, title.media_type, title.tmdb_id)
+            if other is None or other.status != STATUS_WATCHED:
+                continue
+            if before and before == other.watched:
+                other.watched = title.watched
+                other.earlier = [d for d in other.earlier if d != title.watched]
+            elif title.watched:
+                self._finish(other, title.watched)
+
+    # Einzelne Angaben ------------------------------------------------
 
     def _apply_progress(self, title: Title, season: int, episode: int) -> None:
         if title.media_type != TYPE_TV:
@@ -268,14 +467,23 @@ class WatchLibrary:
         if not season and not episode:
             title.season = title.episode = None
             if title.status == STATUS_WATCHED:
+                self._undo_today(title)
                 self._move(title, STATUS_WATCHING)
             return
         if not 1 <= episode <= dict(title.seasons).get(season, 0):
             raise _error("episode_unknown", episode=f"S{season} F{episode}")
+        further = (season, episode) > title.position
         title.season, title.episode = season, episode
         title.progress_changed = _now()
-        done = title.up_to_date and not title.season_running
-        self._move(title, STATUS_WATCHED if done else STATUS_WATCHING)
+        if not title.up_to_date or title.season_running:
+            if not further:
+                self._undo_today(title)
+            self._move(title, STATUS_WATCHING)
+        elif title.status == STATUS_WATCHED and further:
+            # Neue Folgen in einem Zug zu Ende gesehen
+            self._finish(title, _today())
+        else:
+            self._move(title, STATUS_WATCHED)
 
     @callback
     def advance(self, title: Title) -> None:
@@ -304,7 +512,25 @@ class WatchLibrary:
         """„Gesehen am“ setzen, ein leerer Text löscht das Datum."""
         if title.status != STATUS_WATCHED:
             raise _error("date_only_watched")
+        before = title.watched
         title.watched = _watched_date(value)
+        title.earlier = [d for d in title.earlier if d != title.watched]
+        self._share_date(title, before)
+        self._changed()
+
+    @callback
+    def watch_again(self, title: Title) -> None:
+        """Heute noch einmal gesehen, das bisherige Datum bleibt gespeichert."""
+        if title.status != STATUS_WATCHED:
+            raise _error("date_only_watched")
+        self._finish(title, _today())
+        self._share(title)
+        self._changed()
+
+    @callback
+    def remove_earlier(self, title: Title, value: str) -> None:
+        """Ein früheres „Gesehen am“ löschen."""
+        title.earlier = [d for d in title.earlier if d != value]
         self._changed()
 
     def _apply_status(self, title: Title, status: str) -> None:
@@ -313,14 +539,33 @@ class WatchLibrary:
         if status == STATUS_WATCHED and title.last_aired and not title.up_to_date:
             # Als gesehen markiert: Fortschritt auf die letzte erschienene Folge
             title.season, title.episode = title.last_aired
+        if status != STATUS_WATCHED:
+            self._undo_today(title)
         self._move(title, status)
 
     def _move(self, title: Title, status: str) -> None:
         if title.status == status and (status != STATUS_WATCHED or title.watched):
             return
+        if status == STATUS_WATCHED:
+            self._finish(title, _today())
+            return
+        title.earlier = title.finished
+        title.watched = None
         title.status = status
         title.status_changed = _now()
-        title.watched = _today() if status == STATUS_WATCHED else None
+
+    def _finish(self, title: Title, date: str | None) -> None:
+        """Als gesehen eintragen. Das jüngste Datum gilt, die anderen bleiben gespeichert."""
+        if title.status != STATUS_WATCHED:
+            title.status = STATUS_WATCHED
+            title.status_changed = _now()
+        if date:
+            *title.earlier, title.watched = sorted({*title.finished, date})
+
+    def _undo_today(self, title: Title) -> None:
+        """Heute versehentlich als gesehen markiert: Das Datum zählt dann nicht."""
+        if title.watched == _today():
+            title.watched = None
 
     # Abgleich mit TMDB -----------------------------------------------
 
@@ -330,29 +575,44 @@ class WatchLibrary:
             t
             for t in self._titles.values()
             if t.providers is None  # mit Version 0.1.0 hinzugefügt
+            or (t.media_type == TYPE_TV and t.series_status is None)  # bis Version 0.2.0
             or now - datetime.fromisoformat(t.refreshed)
             >= (REFRESH_ENDED if t.ended or t.media_type == TYPE_MOVIE else REFRESH_RUNNING)
+        ]
+
+    def _copies(self, title: Title) -> list[Title]:
+        """Derselbe Titel bei allen Personen."""
+        return [
+            t
+            for t in self._titles.values()
+            if (t.media_type, t.tmdb_id) == (title.media_type, title.tmdb_id)
         ]
 
     @callback
     def mark_refreshed(self, title: Title) -> None:
         """Abgleich ohne neue Daten vermerken."""
-        title.refreshed = _now()
-        title.providers = title.providers or []
+        for copy in self._copies(title):
+            copy.refreshed = _now()
+            copy.providers = copy.providers or []
+            if copy.media_type == TYPE_TV and copy.series_status is None:
+                copy.series_status = SERIES_ENDED if copy.ended else SERIES_RUNNING
         self._changed()
 
     @callback
     def refresh(self, title: Title, details: Details) -> None:
-        """Neue Angaben von TMDB übernehmen, eigene Angaben bleiben."""
-        if title.id not in self._titles:
-            return
-        waiting = title.status == STATUS_WATCHING and title.up_to_date and title.season_running
-        for key, value in asdict(details).items():
-            setattr(title, key, value)
-        title.refreshed = _now()
-        if waiting and title.up_to_date and not title.season_running:
-            # Die Staffel endete doch schon mit der zuletzt gesehenen Folge.
-            self._move(title, STATUS_WATCHED)
+        """Neue Angaben von TMDB bei allen Personen übernehmen, eigene Angaben bleiben."""
+        for copy in self._copies(title):
+            waiting = copy.status == STATUS_WATCHING and copy.up_to_date and copy.season_running
+            for key, value in asdict(details).items():
+                setattr(copy, key, value)
+            copy.refreshed = _now()
+            if waiting and copy.up_to_date and not copy.season_running:
+                # Die Staffel endete doch schon mit der zuletzt gesehenen Folge.
+                self._move(copy, STATUS_WATCHED)
+        if details.media_type == TYPE_TV and not details.ended and details.seasons:
+            # Titel neuer Folgen trägt TMDB oft erst kurz vor der Ausstrahlung ein.
+            for number in (details.seasons[-1][0], (details.last_aired or [0])[0]):
+                self._stale_names.add((details.tmdb_id, number))
         self._changed()
 
 
