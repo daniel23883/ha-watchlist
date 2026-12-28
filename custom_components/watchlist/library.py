@@ -48,6 +48,18 @@ def _today() -> str:
     return dt_util.now().date().isoformat()
 
 
+def _watched_date(value: str) -> str | None:
+    """„Gesehen am“ prüfen, ein leerer Text heißt ohne Datum."""
+    if not value:
+        return None
+    parsed = dt_util.parse_date(value)
+    if parsed is None:
+        raise _error("date_invalid", date=value)
+    if parsed > dt_util.now().date():
+        raise _error("date_future")
+    return parsed.isoformat()
+
+
 @dataclass
 class Title(Details):
     """Eine Serie oder ein Film mit den eigenen Angaben."""
@@ -209,12 +221,24 @@ class WatchLibrary:
     # Ändern ----------------------------------------------------------
 
     @callback
-    def add(self, details: Details, status: str) -> Title:
-        """Titel hinzufügen."""
+    def add(
+        self,
+        details: Details,
+        status: str,
+        *,
+        progress: tuple[int, int] | None = None,
+        watched: str | None = None,
+        rating: int | None = None,
+    ) -> Title:
+        """Titel hinzufügen. Ohne `watched` gilt heute, ein leerer Text heißt ohne Datum."""
         if existing := self.get_tmdb(details.media_type, details.tmdb_id):
             raise _error("title_exists", title=existing.title)
-        title = Title(**asdict(details))
+        title = Title(**asdict(details), rating=rating)
         self._apply_status(title, status)
+        if progress:
+            self._apply_progress(title, *progress)
+        if watched is not None and status == STATUS_WATCHED:
+            title.watched = _watched_date(watched)
         self._titles[title.id] = title
         self._changed()
         return title
@@ -235,13 +259,16 @@ class WatchLibrary:
     @callback
     def set_progress(self, title: Title, season: int, episode: int) -> None:
         """Zuletzt gesehene Folge eintragen (0, 0 setzt den Fortschritt zurück)."""
+        self._apply_progress(title, season, episode)
+        self._changed()
+
+    def _apply_progress(self, title: Title, season: int, episode: int) -> None:
         if title.media_type != TYPE_TV:
             raise _error("series_only")
         if not season and not episode:
             title.season = title.episode = None
             if title.status == STATUS_WATCHED:
                 self._move(title, STATUS_WATCHING)
-            self._changed()
             return
         if not 1 <= episode <= dict(title.seasons).get(season, 0):
             raise _error("episode_unknown", episode=f"S{season} F{episode}")
@@ -249,7 +276,6 @@ class WatchLibrary:
         title.progress_changed = _now()
         done = title.up_to_date and not title.season_running
         self._move(title, STATUS_WATCHED if done else STATUS_WATCHING)
-        self._changed()
 
     @callback
     def advance(self, title: Title) -> None:
@@ -278,14 +304,7 @@ class WatchLibrary:
         """„Gesehen am“ setzen, ein leerer Text löscht das Datum."""
         if title.status != STATUS_WATCHED:
             raise _error("date_only_watched")
-        if value:
-            parsed = dt_util.parse_date(value)
-            if parsed is None:
-                raise _error("date_invalid", date=value)
-            if parsed > dt_util.now().date():
-                raise _error("date_future")
-            value = parsed.isoformat()
-        title.watched = value or None
+        title.watched = _watched_date(value)
         self._changed()
 
     def _apply_status(self, title: Title, status: str) -> None:
@@ -306,19 +325,20 @@ class WatchLibrary:
     # Abgleich mit TMDB -----------------------------------------------
 
     def due_for_refresh(self, now: datetime) -> list[Title]:
-        """Serien, deren Staffeln und Folgen abgeglichen werden sollten."""
+        """Titel, die mit TMDB abgeglichen werden sollten."""
         return [
             t
             for t in self._titles.values()
-            if t.media_type == TYPE_TV
-            and now - datetime.fromisoformat(t.refreshed)
-            >= (REFRESH_ENDED if t.ended else REFRESH_RUNNING)
+            if t.providers is None  # mit Version 0.1.0 hinzugefügt
+            or now - datetime.fromisoformat(t.refreshed)
+            >= (REFRESH_ENDED if t.ended or t.media_type == TYPE_MOVIE else REFRESH_RUNNING)
         ]
 
     @callback
     def mark_refreshed(self, title: Title) -> None:
         """Abgleich ohne neue Daten vermerken."""
         title.refreshed = _now()
+        title.providers = title.providers or []
         self._changed()
 
     @callback

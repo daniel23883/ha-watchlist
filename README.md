@@ -13,8 +13,11 @@ Es ist das Geschwisterchen vom [Bücherschaf](https://github.com/daniel23883/ha-
 
 - **Drei Listen:** „Schaue ich gerade“, „Merkliste“ und „Gesehen“, filterbar nach Serien und Filmen.
 - **Fortschritt bei Serien:** zuletzt gesehene Staffel und Folge, mit einem Tipp eine Folge weiter.
-- **Bewertung** mit 1 bis 5 Sternen für die ganze Serie oder den Film, dazu Datum und Notizen.
-- **Suche** bei TMDB über Serien und Filme zusammen.
+- **Bewertung** mit 1 bis 5 Sternen für die ganze Serie oder den Film, dazu Notizen und, wenn du magst, das Datum.
+- **Suche** bei TMDB über Serien und Filme zusammen. Ein Tipp auf einen Treffer öffnet den Dialog,
+  in dem du Liste, Folge, Bewertung oder Datum einträgst.
+- **Streaming-Anbieter:** bei welchen Diensten ein Titel in Deutschland im Abo läuft.
+- **Link „Mehr auf TMDB“** zur zuletzt gesehenen Folge.
 - **Statistik:** Gesehenes pro Monat oder Jahr und die Verteilung der Bewertungen.
 - **Sensoren und Aktionen** für Automationen.
 
@@ -72,8 +75,12 @@ data:
 
 Deine Listen stehen in `config/.storage/watchlist` und sind in den Sicherungen von Home Assistant
 enthalten. An TMDB gehen nur Suchbegriffe und die Nummern der Titel, nicht deine Bewertungen oder
-Notizen. Die Poster lädt dein Browser direkt von TMDB.
+Notizen. Poster und Anbieter-Logos lädt dein Browser direkt von TMDB. Serien werden täglich, beendete
+Serien und Filme wöchentlich mit TMDB abgeglichen.
 
-## Hinweis zu TMDB
+## Hinweis zu TMDB und JustWatch
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+Die Angaben zu Streaming-Anbietern stammen von [JustWatch](https://www.justwatch.com/de) und kommen
+über TMDB.

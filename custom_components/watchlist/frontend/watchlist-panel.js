@@ -25,6 +25,9 @@ const esc = (value) =>
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[c]);
 const ep = (season, episode) => `S${season} F${episode}`;
+// Seite der zuletzt gesehenen Folge. Zählt TMDB über Staffeln hinweg weiter, passt nur die Staffel.
+const tmdbUrl = (t) => `https://www.themoviedb.org/tv/${t.tmdb_id}${t.season
+  ? `/season/${t.season}${t.continuous_numbering ? "" : `/episode/${t.episode}`}` : ""}?language=de-DE`;
 const progressText = (t) => (t.season ? ep(t.season, t.episode) : "Noch nicht begonnen");
 const stars = (rating) => "★".repeat(rating) + "☆".repeat(5 - rating);
 const num = (n, digits = 0) => n.toLocaleString("de-DE", { maximumFractionDigits: digits });
@@ -34,6 +37,7 @@ const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+const JUSTWATCH = `<a href="https://www.justwatch.com/de" target="_blank" rel="noreferrer">JustWatch</a>`;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 const STYLE = `
@@ -63,7 +67,10 @@ const STYLE = `
   }
   .toolbar button { color: inherit; background: transparent; }
   .toolbar :focus-visible { outline-color: currentColor; }
-  .toolbar .title { flex: 1; min-width: 0; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toolbar .logo { flex: none; }
+  .toolbar .title { flex: 1; min-width: 0; font-size: 20px; line-height: 1.2; }
+  .toolbar .title > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toolbar .version { font-size: 12px; opacity: .8; }
   .toolbar .icon { padding: 8px; display: inline-flex; align-items: center; }
   .seg { display: flex; border: 1px solid currentColor; border-radius: 8px; overflow: hidden; }
   .seg button { border-radius: 0; padding: 6px 12px; }
@@ -124,7 +131,18 @@ const STYLE = `
   }
   textarea { min-height: 80px; resize: vertical; }
   .row { display: flex; gap: 8px; align-items: center; }
-  .row > select { flex: 1; min-width: 0; }
+  .row > select, .row > input { flex: 1; min-width: 0; }
+  .row > button { flex: none; }
+  .section { border: 1px solid var(--divider-color); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  .section > h3 { margin: 0 0 12px; font-size: 15px; font-weight: 500; }
+  .section > :last-child { margin-bottom: 0; }
+  .providers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+  .provider { width: 32px; height: 32px; border-radius: 7px; overflow: hidden; background: var(--secondary-background-color); }
+  .provider img { width: 100%; height: 100%; display: block; }
+  .provider .ph { padding: 0; font-size: 7px; }
+  .providers .label { font-size: 12px; margin-left: 2px; }
+  .providers a { color: inherit; }
+  .more { display: inline-block; margin-top: 10px; font-size: 14px; color: var(--primary-color); }
   #p-next { margin-top: 8px; }
   .starpick button { background: none; color: #f5b301; font-size: 30px; padding: 0 3px; line-height: 1.1; }
   .starpick button.off { color: var(--disabled-text-color, #bbb); }
@@ -132,13 +150,13 @@ const STYLE = `
   .error { color: var(--error-color, #db4437); font-size: 14px; }
   .error:not(:empty) { margin: 8px 0; }
   .results { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-  .result { display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 8px; border: 1px solid var(--divider-color); }
+  .result { display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 8px; border: 1px solid var(--divider-color); background: none; color: inherit; text-align: left; width: 100%; }
+  .result:hover { background: var(--secondary-background-color); }
+  .result .have { flex: none; font-size: 14px; color: var(--primary-color); }
   .result .poster { width: 52px; flex: none; border-radius: 4px; }
   .result .ph { font-size: 9px; padding: 2px; }
   .result .info { flex: 1; min-width: 0; }
   .result .ttl { white-space: normal; }
-  .result .add { display: flex; gap: 8px; flex: none; }
-  .result .add select { width: 170px; }
   .hint { color: var(--secondary-text-color); font-size: 14px; margin-top: 12px; }
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
   .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; }
@@ -165,9 +183,6 @@ const STYLE = `
     .dialog { max-height: none; border-radius: 0; padding: 16px; }
     .detail { grid-template-columns: minmax(0, 1fr); }
     .detail > .poster { width: 120px; }
-    .result { flex-wrap: wrap; }
-    .result .add { flex: 1 0 100%; }
-    .result .add select { flex: 1; width: auto; }
   }
 `;
 
@@ -201,6 +216,13 @@ class WatchlistPanel extends HTMLElement {
 
   set panel(panel) {
     this._panel = panel;
+    this._syncVersion();
+  }
+
+  _syncVersion() {
+    const version = this._panel?.config?.version;
+    const el = this._$("#version");
+    if (el) el.textContent = version ? `Version ${version}` : "";
   }
 
   _syncMenu() {
@@ -285,7 +307,11 @@ class WatchlistPanel extends HTMLElement {
       <style>${STYLE}</style>
       <div class="toolbar">
         <ha-menu-button></ha-menu-button>
-        <div class="title">${esc(this._panel?.config?.name || "Sofaschaf")}</div>
+        <img class="logo" src="/watchlist_static/logo.svg" alt="" width="40" height="40">
+        <div class="title">
+          <div>${esc(this._panel?.config?.name || "Sofaschaf")}</div>
+          <div class="version" id="version"></div>
+        </div>
         <div class="seg">
           <button data-view="lists">Listen</button>
           <button data-view="stats">Statistik</button>
@@ -301,6 +327,7 @@ class WatchlistPanel extends HTMLElement {
       b.addEventListener("click", () => { this._view = b.dataset.view; this._renderMain(); })
     );
     this._markView();
+    this._syncVersion();
   }
 
   _markView() {
@@ -478,39 +505,101 @@ class WatchlistPanel extends HTMLElement {
         <img src="/watchlist_static/tmdb.svg" alt="TMDB">
         <div>Titel, Beschreibungen und Poster stammen von <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">The Movie Database (TMDB)</a>.</div>
         <div class="sub">This product uses the TMDB API but is not endorsed or certified by TMDB.</div>
+        <div>Die Angaben zu Streaming-Anbietern liefert ${JUSTWATCH} über TMDB.</div>
       </div>`);
   }
 
   // ---------- Details ----------
 
-  _openDetail(id) {
-    const t = this._title(id);
-    if (!t) return;
+  // Poster, Eckdaten, Streaming-Anbieter und Beschreibung, daneben die Felder
+  _titleHtml(t, fields) {
     const meta = [
       TYPE_LABEL[t.media_type], t.year,
       t.seasons.length ? plural(t.seasons.length, "Staffel", "Staffeln") : "",
       t.runtime ? `${t.runtime} min` : "",
       t.genres.join(", "),
     ].filter(Boolean).join(" · ");
-    const dlg = this._showDialog({ type: "detail", id }, t.title, `
+    return `
       <div class="detail">
         <div class="poster">${this._poster(t)}</div>
         <div>
           <div class="sub">${esc(meta)}</div>
-          ${t.overview ? `<div class="overview">${esc(t.overview)}</div>` : ""}
+          ${this._providersHtml(t)}
+          <div class="overview">${esc(t.overview)}</div>
           <div class="error" id="err" role="alert"></div>
-          <div class="field"><label for="status">Liste</label>
-            <select id="status">${listsFor(t.media_type).map((l) => `<option value="${l.key}">${l.label}</option>`).join("")}</select>
-          </div>
-          ${t.media_type === "tv" ? `<div class="field"><div class="lbl">Zuletzt gesehene Folge</div><div id="progress"></div></div>` : ""}
-          <div class="field" id="watched-field"><label for="watched">Gesehen am</label><input type="date" id="watched"></div>
-          <div class="field"><div class="lbl">Bewertung</div><div class="starpick" id="stars"></div></div>
-          <div class="field"><label for="notes">Notizen</label><textarea id="notes" maxlength="10000">${esc(t.notes)}</textarea></div>
+          ${fields}
         </div>
-      </div>
+      </div>`;
+  }
+
+  _providersHtml(t) {
+    if (!t.providers?.length) return "";
+    return `
+      <div class="providers">
+        ${t.providers.map((p) => `<span class="provider" title="${esc(p.name)}">${p.logo_path
+          ? `<img src="https://image.tmdb.org/t/p/w92${esc(p.logo_path)}" alt="${esc(p.name)}" data-ph="${esc(p.name)}">`
+          : `<span class="ph">${esc(p.name)}</span>`}</span>`).join("")}
+        <span class="label">Daten von ${JUSTWATCH}</span>
+      </div>`;
+  }
+
+  _listField(type) {
+    return `<div class="field"><label for="status">Liste</label>
+      <select id="status">${listsFor(type).map((l) => `<option value="${l.key}">${l.label}</option>`).join("")}</select></div>`;
+  }
+
+  _dateField() {
+    return `<div class="field" id="watched-field"><label for="watched">Gesehen am (optional)</label>
+      <div class="row"><input type="date" id="watched" max="${today()}"><button class="flat" id="watched-today">Heute</button></div></div>`;
+  }
+
+  _ratingField() {
+    return `<div class="field"><div class="lbl">Bewertung</div><div class="starpick" id="stars"></div></div>`;
+  }
+
+  // Ein Tipp auf die aktuelle Bewertung entfernt sie
+  _renderStars(rating, onPick) {
+    const el = this._$("#stars");
+    const focused = this.shadowRoot.activeElement?.dataset?.star;
+    el.innerHTML = [1, 2, 3, 4, 5].map((n) =>
+      `<button class="${n <= (rating || 0) ? "" : "off"}" data-star="${n}" aria-pressed="${n === rating}" aria-label="${plural(n, "Stern", "Sterne")}">★</button>`).join("");
+    el.querySelectorAll("button").forEach((b) =>
+      b.addEventListener("click", () => onPick(+b.dataset.star === rating ? 0 : +b.dataset.star)));
+    if (focused) el.querySelector(`[data-star="${focused}"]`).focus();
+  }
+
+  _episodeRow(seasons, season, chosen) {
+    const count = (seasons.find(([n]) => n === season) || [0, 0])[1];
+    return `
+      <div class="row">
+        <select id="p-season" aria-label="Staffel">
+          <option value="0">Noch nicht begonnen</option>
+          ${seasons.map(([n]) => `<option value="${n}" ${n === season ? "selected" : ""}>Staffel ${n}</option>`).join("")}
+        </select>
+        <select id="p-episode" aria-label="Folge" ${season ? "" : "hidden"}>
+          ${chosen ? "" : `<option value="0" selected>Folge wählen</option>`}
+          ${Array.from({ length: count }, (_, i) => `<option value="${i + 1}" ${i + 1 === chosen ? "selected" : ""}>Folge ${i + 1} von ${count}</option>`).join("")}
+        </select>
+      </div>`;
+  }
+
+  _openDetail(id) {
+    const t = this._title(id);
+    if (!t) return;
+    const whole = `
+      ${this._listField(t.media_type)}
+      ${this._ratingField()}
+      <div class="field"><label for="notes">Notizen</label><textarea id="notes" maxlength="10000">${esc(t.notes)}</textarea></div>
+      ${this._dateField()}`;
+    const dlg = this._showDialog({ type: "detail", id }, t.title, `
+      ${this._titleHtml(t, t.media_type === "tv"
+        ? `<div class="section"><h3>Ganze Serie</h3>${whole}</div>
+           <div class="section"><h3>Fortschritt</h3><div id="progress"></div></div>`
+        : whole)}
       <div class="actions"><button class="danger" id="delete">Löschen</button><button id="done">Fertig</button></div>`);
     dlg.querySelector("#status").addEventListener("change", (ev) => this._change("update", id, { status: ev.target.value }));
     dlg.querySelector("#watched").addEventListener("change", (ev) => this._change("update", id, { watched: ev.target.value }));
+    dlg.querySelector("#watched-today").addEventListener("click", () => this._change("update", id, { watched: today() }));
     dlg.querySelector("#notes").addEventListener("blur", () => this._saveNotes());
     dlg.querySelector("#done").addEventListener("click", () => this._closeDialog());
     dlg.querySelector("#delete").addEventListener("click", async () => {
@@ -537,19 +626,9 @@ class WatchlistPanel extends HTMLElement {
     watched.max = today();
     if (this.shadowRoot.activeElement !== watched) watched.value = t.watched || "";
 
-    const starsEl = this._$("#stars");
-    const focused = this.shadowRoot.activeElement;
-    const focusStar = focused?.dataset?.star;
-    starsEl.innerHTML = [1, 2, 3, 4, 5].map((n) =>
-      `<button class="${n <= (t.rating || 0) ? "" : "off"}" data-star="${n}" aria-pressed="${n === t.rating}" aria-label="${plural(n, "Stern", "Sterne")}">★</button>`).join("");
-    starsEl.querySelectorAll("button").forEach((b) =>
-      b.addEventListener("click", () => {
-        const n = +b.dataset.star;
-        // Ein Tipp auf die aktuelle Bewertung entfernt sie
-        this._change("update", t.id, { rating: this._title(t.id)?.rating === n ? 0 : n });
-      }));
-    if (focusStar) starsEl.querySelector(`[data-star="${focusStar}"]`).focus();
-    if (t.media_type === "tv") this._renderProgress(t, t.season || 0, focused?.id);
+    const focusId = this.shadowRoot.activeElement?.id;
+    this._renderStars(t.rating, (rating) => this._change("update", t.id, { rating }));
+    if (t.media_type === "tv") this._renderProgress(t, t.season || 0, focusId);
   }
 
   // Die Staffel wird erst mit der gewählten Folge gespeichert.
@@ -559,21 +638,11 @@ class WatchlistPanel extends HTMLElement {
       box.innerHTML = `<div class="sub">TMDB kennt noch keine Folgen.</div>`;
       return;
     }
-    const count = (t.seasons.find(([n]) => n === season) || [0, 0])[1];
-    const chosen = season === t.season ? t.episode : 0;
     box.innerHTML = `
-      <div class="row">
-        <select id="p-season" aria-label="Staffel">
-          <option value="0">Noch nicht begonnen</option>
-          ${t.seasons.map(([n]) => `<option value="${n}" ${n === season ? "selected" : ""}>Staffel ${n}</option>`).join("")}
-        </select>
-        <select id="p-episode" aria-label="Folge" ${season ? "" : "hidden"}>
-          ${chosen ? "" : `<option value="0" selected>Folge wählen</option>`}
-          ${Array.from({ length: count }, (_, i) => `<option value="${i + 1}" ${i + 1 === chosen ? "selected" : ""}>Folge ${i + 1} von ${count}</option>`).join("")}
-        </select>
-      </div>
+      ${this._episodeRow(t.seasons, season, season === t.season ? t.episode : 0)}
       ${t.next_episode ? `<button id="p-next">Eine Folge weiter: ${ep(...t.next_episode)}</button>` : ""}
-      ${t.hint ? `<div class="sub" style="margin-top:8px">${HINTS[t.hint]}${this._nextHint(t) ? `. ${this._nextHint(t)}` : ""}</div>` : ""}`;
+      ${t.hint ? `<div class="sub" style="margin-top:8px">${HINTS[t.hint]}${this._nextHint(t) ? `. ${this._nextHint(t)}` : ""}</div>` : ""}
+      <div><a class="more" href="${tmdbUrl(t)}" target="_blank" rel="noreferrer">Mehr auf TMDB${t.season ? ` zu ${ep(t.season, t.episode)}` : ""}</a></div>`;
     box.querySelector("#p-season").addEventListener("change", (ev) => {
       const value = +ev.target.value;
       if (!value) this._change("update", t.id, { season: 0, episode: 0 });
@@ -591,10 +660,11 @@ class WatchlistPanel extends HTMLElement {
 
   // ---------- Hinzufügen ----------
 
-  _openAdd() {
-    const state = { type: "add", seq: 0, results: [], kind: "all", lists: {} };
+  // `previous` stellt die Suche nach „Zurück“ wieder her.
+  _openAdd(previous) {
+    const state = previous || { type: "add", seq: 0, results: [], kind: "all", query: "" };
     const dlg = this._showDialog(state, "Serie oder Film hinzufügen", `
-      <input type="search" id="query" placeholder="Titel suchen" aria-label="Titel suchen" autocomplete="off" maxlength="200">
+      <input type="search" id="query" placeholder="Titel suchen" aria-label="Titel suchen" autocomplete="off" maxlength="200" value="${esc(state.query)}">
       <div class="chips" style="margin:12px 0 0">
         ${TYPES.map((t) => `<button class="chip" data-kind="${t.key}">${t.label}</button>`).join("")}
       </div>
@@ -605,61 +675,43 @@ class WatchlistPanel extends HTMLElement {
     const hint = dlg.querySelector("#hint");
     const errEl = dlg.querySelector("#err");
     const resultsEl = dlg.querySelector("#results");
-    query.focus();
 
-    const existing = (r) => this._data.titles.find((t) => t.media_type === r.media_type && t.tmdb_id === r.tmdb_id);
     const renderResults = () => {
       resultsEl.innerHTML = state.results.map((r, i) => {
-        const have = existing(r);
+        const have = this._existing(r);
         const other = r.original_title && r.original_title !== r.title ? ` · ${r.original_title}` : "";
         return `
-          <div class="result">
+          <button class="result" data-result="${i}">
             <div class="poster">${this._poster(r, "w154")}</div>
             <div class="info">
               <div class="ttl">${esc(r.title)}</div>
               <div class="sub">${esc([TYPE_LABEL[r.media_type], r.year].filter(Boolean).join(" · ") + other)}</div>
             </div>
-            <div class="add">
-              ${have
-                ? `<button class="flat" data-have="${esc(have.id)}">✓ ${LIST_LABEL[have.status]}</button>`
-                : `<select data-list="${i}" aria-label="Liste für ${esc(r.title)}">
-                     ${["watchlist", "watching", "watched"].filter((k) => r.media_type === "tv" || k !== "watching")
-                       .map((k) => `<option value="${k}" ${k === state.lists[i] ? "selected" : ""}>${LIST_LABEL[k]}</option>`).join("")}
-                   </select>
-                   <button data-add="${i}" ${state.busy ? "disabled" : ""}>Hinzufügen</button>`}
-            </div>
-          </div>`;
+            ${have ? `<div class="have">✓ ${LIST_LABEL[have.status]}</div>` : ""}
+          </button>`;
       }).join("");
-      resultsEl.querySelectorAll("[data-list]").forEach((el) =>
-        el.addEventListener("change", () => { state.lists[el.dataset.list] = el.value; }));
-      resultsEl.querySelectorAll("[data-have]").forEach((el) =>
-        el.addEventListener("click", () => this._openDetail(el.dataset.have)));
-      resultsEl.querySelectorAll("[data-add]").forEach((el) =>
-        el.addEventListener("click", () => add(+el.dataset.add)));
+      resultsEl.querySelectorAll("[data-result]").forEach((el) =>
+        el.addEventListener("click", () => {
+          const r = state.results[+el.dataset.result];
+          const have = this._existing(r);
+          if (have) this._openDetail(have.id);
+          else this._openDraft(r, state);
+        }));
     };
-
-    const add = async (i) => {
-      const r = state.results[i];
-      const status = state.lists[i] || "watchlist";
-      errEl.textContent = "";
-      state.busy = true;
+    const showCount = () => {
+      hint.textContent = state.results.length
+        ? `${plural(state.results.length, "Treffer", "Treffer")}. Tippe einen an, um ihn hinzuzufügen.`
+        : "Nichts gefunden. Versuche es mit dem Originaltitel.";
+    };
+    if (state.results.length) {
       renderResults();
-      try {
-        const { title } = await this._ws("add", { tmdb_id: r.tmdb_id, media_type: r.media_type, status });
-        if (this._dialog !== state) return;
-        // Bei „Schaue ich gerade“ fehlt noch die Folge, bei „Gesehen“ Bewertung und Datum.
-        if (status !== "watchlist" && this._title(title.id)) { this._openDetail(title.id); return; }
-        hint.textContent = `„${title.title}“ steht jetzt unter „${LIST_LABEL[title.status]}“.`;
-      } catch (err) {
-        errEl.textContent = err.message || String(err);
-      } finally {
-        state.busy = false;
-        if (this._dialog === state) renderResults();
-      }
-    };
+      showCount();
+    }
+    query.focus();
 
     const search = async () => {
       const text = query.value.trim();
+      state.query = text;
       const seq = ++state.seq;
       errEl.textContent = "";
       if (text.length < 2) {
@@ -673,8 +725,7 @@ class WatchlistPanel extends HTMLElement {
         const { results } = await this._ws("search", { query: text, ...(state.kind === "all" ? {} : { media_type: state.kind }) });
         if (this._dialog !== state || seq !== state.seq) return;
         state.results = results;
-        state.lists = {};
-        hint.textContent = results.length ? plural(results.length, "Treffer", "Treffer") : "Nichts gefunden. Versuche es mit dem Originaltitel.";
+        showCount();
         renderResults();
       } catch (err) {
         if (seq !== state.seq) return;
@@ -693,6 +744,93 @@ class WatchlistPanel extends HTMLElement {
     let timer;
     query.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 400); });
     query.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { clearTimeout(timer); search(); } });
+  }
+
+  _existing(r) {
+    return this._data.titles.find((t) => t.media_type === r.media_type && t.tmdb_id === r.tmdb_id);
+  }
+
+  // Dialog zu einem Suchtreffer. Gespeichert wird erst mit „Hinzufügen“.
+  async _openDraft(result, search) {
+    const state = { type: "draft", status: "watchlist", season: 0, episode: 0, rating: 0, watched: "" };
+    const back = () => this._openAdd(search);
+    const actions = `<div class="actions"><button class="flat" id="back">Zurück zur Suche</button><button id="save" disabled>Hinzufügen</button></div>`;
+    this._showDialog(state, result.title, `<div class="error" id="err" role="alert"></div><div class="hint" id="loading" role="status">Wird geladen …</div>${actions}`);
+    this._$("#back").addEventListener("click", back);
+    let t;
+    try {
+      ({ title: t } = await this._ws("details", { tmdb_id: result.tmdb_id, media_type: result.media_type }));
+    } catch (err) {
+      if (this._dialog !== state) return;
+      this._$("#loading").hidden = true;
+      this._$("#err").textContent = err.message || String(err);
+      return;
+    }
+    if (this._dialog !== state) return;
+    const dlg = this._showDialog(state, t.title, `
+      ${this._titleHtml(t, `${this._listField(t.media_type)}<div id="extra"></div>`)}
+      ${actions}`);
+    const extra = dlg.querySelector("#extra");
+    const errEl = dlg.querySelector("#err");
+    const save = dlg.querySelector("#save");
+    save.disabled = false;
+    dlg.querySelector("#back").addEventListener("click", back);
+
+    const renderEpisodes = () => {
+      extra.innerHTML = `<div class="field"><div class="lbl">Zuletzt gesehene Folge</div>${t.seasons.length
+        ? this._episodeRow(t.seasons, state.season, state.episode)
+        : `<div class="sub">TMDB kennt noch keine Folgen.</div>`}</div>`;
+      extra.querySelector("#p-season")?.addEventListener("change", (ev) => {
+        state.season = +ev.target.value;
+        state.episode = 0;
+        renderEpisodes();
+        extra.querySelector(state.season ? "#p-episode" : "#p-season").focus();
+      });
+      extra.querySelector("#p-episode")?.addEventListener("change", (ev) => { state.episode = +ev.target.value; errEl.textContent = ""; });
+    };
+    const renderRating = () => this._renderStars(state.rating, (rating) => { state.rating = rating; renderRating(); });
+    const renderExtra = () => {
+      errEl.textContent = "";
+      extra.innerHTML = "";
+      if (state.status === "watching") renderEpisodes();
+      if (state.status !== "watched") return;
+      extra.innerHTML = this._ratingField() + this._dateField();
+      renderRating();
+      const date = extra.querySelector("#watched");
+      date.value = state.watched;
+      date.addEventListener("change", () => { state.watched = date.value; });
+      extra.querySelector("#watched-today").addEventListener("click", () => { date.value = state.watched = today(); });
+    };
+    dlg.querySelector("#status").value = state.status;
+    dlg.querySelector("#status").addEventListener("change", (ev) => { state.status = ev.target.value; renderExtra(); });
+
+    save.addEventListener("click", async () => {
+      const data = { tmdb_id: t.tmdb_id, media_type: t.media_type, status: state.status };
+      if (state.status === "watching" && state.season) {
+        if (!state.episode) {
+          errEl.textContent = "Wähle noch die Folge aus.";
+          extra.querySelector("#p-episode").focus();
+          return;
+        }
+        Object.assign(data, { season: state.season, episode: state.episode });
+      }
+      if (state.status === "watched") Object.assign(data, { rating: state.rating, watched: state.watched });
+      errEl.textContent = "";
+      save.disabled = true;
+      try {
+        const { title } = await this._ws("add", data);
+        // Die Liste zeigen, in der der Titel jetzt steht
+        this._view = "lists";
+        this._tab = title.status;
+        if (this._type !== title.media_type) this._type = "all";
+        this._renderMain();
+        if (this._dialog === state) this._closeDialog();
+      } catch (err) {
+        if (this._dialog !== state) return;
+        errEl.textContent = err.message || String(err);
+        save.disabled = false;
+      }
+    });
   }
 
   // ---------- Statistik ----------

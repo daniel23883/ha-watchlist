@@ -40,9 +40,10 @@ SIGNAL_UPDATED: Final = f"{DOMAIN}_updated"
 
 TMDB_API_URL: Final = "https://api.themoviedb.org/3"
 TMDB_LANGUAGE: Final = "de-DE"
+TMDB_REGION: Final = "DE"  # für die Streaming-Anbieter
 
-# Laufende Serien einmal am Tag abgleichen, beendete einmal pro Woche
-# (gelegentlich kommt doch noch eine Staffel).
+# Laufende Serien einmal am Tag abgleichen, beendete und Filme einmal pro Woche
+# (gelegentlich kommt doch noch eine Staffel, und die Streaming-Anbieter wechseln).
 REFRESH_CHECK_INTERVAL: Final = timedelta(hours=1)
 REFRESH_RUNNING: Final = timedelta(hours=23)
 REFRESH_ENDED: Final = timedelta(days=7)

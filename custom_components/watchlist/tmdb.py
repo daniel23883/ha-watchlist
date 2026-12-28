@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-from .const import TMDB_API_URL, TMDB_LANGUAGE, TYPE_MOVIE, TYPE_TV
+from .const import TMDB_API_URL, TMDB_LANGUAGE, TMDB_REGION, TYPE_MOVIE, TYPE_TV
 
 _TIMEOUT = aiohttp.ClientTimeout(total=15)
 _MAX_RESULTS = 20
@@ -57,12 +57,16 @@ class Details:
     poster_path: str | None = None
     genres: list[str] = field(default_factory=list)
     runtime: int | None = None
+    # Streaming im Abo: [{"name", "logo_path"}], None solange noch nie abgefragt
+    providers: list[dict[str, str | None]] | None = None
     # Nur Serien: [Staffelnummer, Anzahl Folgen], ohne Specials
     seasons: list[list[int]] = field(default_factory=list)
     last_aired: list[int] | None = None
     next_air_date: str | None = None
     next_air_season: int | None = None
     ended: bool = False
+    # TMDB zählt die Folgen über Staffeln hinweg weiter
+    continuous_numbering: bool = False
 
 
 def _year(value: str | None) -> int | None:
@@ -135,7 +139,7 @@ class TmdbClient:
         data = await self._get(
             f"/{media_type}/{tmdb_id}",
             language=TMDB_LANGUAGE,
-            append_to_response="translations",
+            append_to_response="translations,watch/providers",
         )
         base = _result(media_type, data)
         details = Details(
@@ -147,6 +151,7 @@ class TmdbClient:
             overview=base.overview or _english_overview(data),
             poster_path=base.poster_path,
             genres=[g["name"] for g in data.get("genres") or [] if g.get("name")],
+            providers=_providers(data),
         )
         if media_type == TYPE_MOVIE:
             details.runtime = data.get("runtime") or None
@@ -160,6 +165,9 @@ class TmdbClient:
         details.ended = data.get("status") in ("Ended", "Canceled")
         if last := data.get("last_episode_to_air"):
             details.last_aired = await self._last_aired(tmdb_id, last, data.get("seasons") or [])
+            details.continuous_numbering = (last.get("episode_number") or 0) > dict(
+                details.seasons
+            ).get(last.get("season_number"), float("inf"))
         if upcoming := data.get("next_episode_to_air"):
             details.next_air_date = upcoming.get("air_date") or None
             details.next_air_season = upcoming.get("season_number")
@@ -204,6 +212,25 @@ def _result(media_type: str, raw: dict[str, Any]) -> SearchResult:
         overview=raw.get("overview") or "",
         poster_path=raw.get("poster_path"),
     )
+
+
+def _providers(data: dict[str, Any]) -> list[dict[str, str | None]]:
+    """Anbieter, bei denen der Titel im Abo läuft."""
+    region = ((data.get("watch/providers") or {}).get("results") or {}).get(TMDB_REGION) or {}
+    offers = sorted(
+        (p for p in region.get("flatrate") or [] if p.get("provider_name")),
+        key=lambda p: p.get("display_priority") or 0,
+    )
+    names = [p["provider_name"] for p in offers]
+    return [
+        {"name": p["provider_name"], "logo_path": p.get("logo_path")}
+        for p in offers
+        # „Netflix Standard with Ads“ neben „Netflix“ wäre doppelt.
+        if not (
+            p["provider_name"].endswith(" with Ads")
+            and any(n != p["provider_name"] and p["provider_name"].startswith(n) for n in names)
+        )
+    ]
 
 
 def _english_overview(data: dict[str, Any]) -> str:

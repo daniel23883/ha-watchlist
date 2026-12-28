@@ -5,7 +5,10 @@ import logging
 
 import aiohttp
 import pytest
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from homeassistant.components import frontend
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
@@ -14,7 +17,7 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.watchlist.const import DOMAIN, TMDB_API_URL
 
-from .conftest import API_KEY, series
+from .conftest import API_KEY, MOVIE, series
 
 
 async def call(hass, action, **data):
@@ -157,11 +160,13 @@ async def test_continuous_numbering_and_specials(hass, tmdb, entry):
         f"{TMDB_API_URL}/tv/100/season/2",
         json={"episodes": [{"episode_number": 4}, {"episode_number": 5}]},
     )
-    assert (await add_series(hass))["last_aired"] == [2, 1]
+    title = await add_series(hass)
+    assert (title["last_aired"], title["continuous_numbering"]) == ([2, 1], True)
     entry.runtime_data.remove(entry.runtime_data.titles[0])
 
     answer(tmdb, last_episode_to_air={"season_number": 0, "episode_number": 4})
-    assert (await add_series(hass))["last_aired"] == [2, 2]
+    title = await add_series(hass)
+    assert (title["last_aired"], title["continuous_numbering"]) == ([2, 2], False)
 
 
 async def test_movie(hass, entry):
@@ -180,6 +185,55 @@ async def test_movie(hass, entry):
         await call(hass, "set_watched_date", title="Das Boot", date="2999-01-01")
     with pytest.raises(ServiceValidationError):
         await call(hass, "add_title", tmdb_id=200, media_type="movie")
+
+
+def offers(*names):
+    """TMDB-Antwort zu Streaming-Anbietern in Deutschland."""
+    flatrate = [
+        {"provider_name": name, "logo_path": f"/{i}.jpg", "display_priority": -i}
+        for i, name in enumerate(names)
+    ]
+    rent = [{"provider_name": "Leihladen", "logo_path": "/x.jpg", "display_priority": 0}]
+    return {
+        "results": {
+            "DE": {"flatrate": flatrate, "rent": rent},
+            "US": {"flatrate": [{"provider_name": "Hulu", "logo_path": "/h.jpg"}]},
+        }
+    }
+
+
+async def test_streaming_providers(hass, tmdb, entry, freezer):
+    answer(tmdb, **{"watch/providers": offers("Netflix Standard with Ads", "WOW", "Netflix")})
+    title = await add_series(hass, "watched")
+    assert [p["name"] for p in title["providers"]] == ["Netflix", "WOW"]
+    assert tmdb.mock_calls[-1][1].query["append_to_response"] == "translations,watch/providers"
+
+    # Anbieter wechseln: beendete Serien und Filme werden wöchentlich abgeglichen
+    answer(tmdb)
+    tmdb.get(f"{TMDB_API_URL}/movie/200", json={**MOVIE, "watch/providers": offers("MUBI")})
+    await call(hass, "add_title", tmdb_id=200, media_type="movie")
+    tmdb.clear_requests()
+    tmdb.get(f"{TMDB_API_URL}/tv/100", json=series())
+    tmdb.get(f"{TMDB_API_URL}/movie/200", json=MOVIE)
+    await pass_time(hass, freezer, timedelta(days=8))
+    assert [t.providers for t in entry.runtime_data.titles] == [[], []]
+
+
+async def test_titles_from_first_version_get_providers(hass, tmdb, hass_storage):
+    old = {"id": "a", "tmdb_id": 100, "media_type": "tv", "title": "Dark", "status": "watched"}
+    gone = {"id": "b", "tmdb_id": 999, "media_type": "movie", "title": "Weg", "notes": "Alt"}
+    hass_storage["watchlist"] = {"version": 1, "data": {"titles": [old, gone]}}
+    tmdb.clear_requests()
+    tmdb.get(f"{TMDB_API_URL}/tv/100", json=series(**{"watch/providers": offers("Netflix")}))
+    tmdb.get(f"{TMDB_API_URL}/movie/999", status=404)
+    entry = MockConfigEntry(domain=DOMAIN, data={"api_key": API_KEY})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    first, second = entry.runtime_data.titles
+    assert ([p["name"] for p in first.providers], first.status) == (["Netflix"], "watched")
+    assert (second.providers, second.notes) == ([], "Alt")
+    assert entry.runtime_data.due_for_refresh(dt_util.utcnow()) == []
 
 
 async def test_sensors(hass, entry):
@@ -207,7 +261,7 @@ async def test_data_survives_reload(hass, entry):
 async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_client):
     assert hass.data[frontend.DATA_PANELS]["watchlist"].sidebar_title == "Sofaschaf"
     client = await hass_client()
-    for name in ("watchlist-panel.js", "tmdb.svg"):
+    for name in ("watchlist-panel.js", "tmdb.svg", "logo.svg"):
         assert (await client.get(f"/watchlist_static/{name}")).status == 200
 
     ws = await hass_ws_client(hass)
@@ -238,6 +292,27 @@ async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_clien
     assert (await send("next_episode", title_id=title["id"]))["result"]["title"]["status"] == "watched"
     assert (await send("delete", title_id=title["id"]))["success"]
     assert entry.runtime_data.titles == []
+
+    # Angaben zum Treffer ansehen speichert nichts
+    preview = (await send("details", tmdb_id=100, media_type="tv"))["result"]["title"]
+    assert (preview["seasons"], entry.runtime_data.titles) == ([[1, 3], [2, 2]], [])
+    # Ungültige Angaben legen keinen halben Titel an
+    show = {"tmdb_id": 100, "media_type": "tv"}
+    msg = await send("add", **show, status="watching", season=1, episode=9)
+    assert msg["error"]["code"] == "episode_unknown"
+    msg = await send("add", **show, status="watched", watched="2999-01-01")
+    assert (msg["error"]["code"], entry.runtime_data.titles) == ("date_future", [])
+    msg = await send("add", **show, status="watching", season=2, episode=1)
+    title = msg["result"]["title"]
+    assert (title["status"], title["season"], title["episode"]) == ("watching", 2, 1)
+    await send("delete", title_id=title["id"])
+    title = (await send("add", **show, status="watched", rating=4))["result"]["title"]
+    assert (title["status"], title["watched"], title["rating"]) == ("watched", None, 4)
+    assert title["episode"] == 2
+    film = {"tmdb_id": 200, "media_type": "movie"}
+    title = (await send("add", **film, status="watched", watched="2020-05-04"))["result"]["title"]
+    assert (title["watched"], title["rating"]) == ("2020-05-04", None)
+
     tmdb.clear_requests()
     tmdb.get(f"{TMDB_API_URL}/search/tv", status=500)
     msg = await send("search", query="dark", media_type="tv")

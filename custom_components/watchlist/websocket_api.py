@@ -15,7 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, MEDIA_TYPES, SIGNAL_UPDATED, STATUSES
-from .library import WatchLibrary, get_library
+from .library import Title, WatchLibrary, get_library
 from .tmdb import TmdbAuthError, TmdbError
 
 type _Handler = Callable[
@@ -27,7 +27,7 @@ type _Handler = Callable[
 @callback
 def async_setup(hass: HomeAssistant) -> None:
     """Befehle registrieren."""
-    for command in (ws_subscribe, ws_search, ws_add, ws_update, ws_next, ws_delete):
+    for command in (ws_subscribe, ws_search, ws_details, ws_add, ws_update, ws_next, ws_delete):
         websocket_api.async_register_command(hass, command)
 
 
@@ -120,17 +120,42 @@ async def ws_search(hass, library, connection, msg) -> dict[str, Any]:
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): f"{DOMAIN}/details",
+        vol.Required("tmdb_id"): vol.All(int, vol.Range(min=1)),
+        vol.Required("media_type"): vol.In(MEDIA_TYPES),
+    }
+)
+@_command
+async def ws_details(hass, library, connection, msg) -> dict[str, Any]:
+    """Angaben zu einem Suchtreffer, ohne ihn zu speichern."""
+    details = await library.client.async_details(msg["media_type"], msg["tmdb_id"])
+    return {"title": Title(**asdict(details)).as_json()}
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): f"{DOMAIN}/add",
         vol.Required("tmdb_id"): vol.All(int, vol.Range(min=1)),
         vol.Required("media_type"): vol.In(MEDIA_TYPES),
         vol.Required("status"): vol.In(STATUSES),
+        vol.Inclusive("season", "progress"): vol.All(int, vol.Range(min=1)),
+        vol.Inclusive("episode", "progress"): vol.All(int, vol.Range(min=1)),
+        vol.Optional("rating", default=0): vol.All(int, vol.Range(min=0, max=5)),
+        vol.Optional("watched", default=""): vol.All(str, vol.Length(max=10)),
     }
 )
 @_command
 async def ws_add(hass, library, connection, msg) -> dict[str, Any]:
-    """Einen Suchtreffer hinzufügen."""
+    """Einen Titel mit den Angaben aus dem Dialog hinzufügen."""
     details = await library.client.async_details(msg["media_type"], msg["tmdb_id"])
-    return {"title": library.add(details, msg["status"]).as_json()}
+    title = library.add(
+        details,
+        msg["status"],
+        progress=(msg["season"], msg["episode"]) if "season" in msg else None,
+        watched=msg["watched"],
+        rating=msg["rating"] or None,
+    )
+    return {"title": title.as_json()}
 
 
 @websocket_api.websocket_command(
