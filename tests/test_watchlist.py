@@ -416,6 +416,96 @@ async def test_recent_and_unfinished(hass, tmdb, entry, freezer):
     assert blocks() == [[], []]
 
 
+async def test_watched_series_with_missing_season(hass, entry, freezer):
+    """Unter „Gesehen“ zurückgestellt: bleibt dort und erinnert an den Rest."""
+    library = entry.runtime_data
+    freezer.move_to("2026-05-01 12:00:00")
+    title = await add_series(hass, "watched")
+    user = title["user_id"]
+    title = await call(hass, "set_progress", title="Dark", season=1, episode=2)
+    assert (title["status"], title["hint"], title["watched"]) == ("watched", "incomplete", None)
+    assert (library.recent(user), [t.title for t in library.unfinished(user)]) == ([], ["Dark"])
+    # Auch eine Korrektur nach vorn ist noch kein Weiterschauen
+    title = await call(hass, "set_progress", title="Dark", season=1, episode=3)
+    assert (title["status"], title["remaining"]) == ("watched", [0, 1])
+
+    title = await call(hass, "next_episode", title="Dark")
+    assert (title["status"], title["incomplete"]) == ("watching", False)
+    title = await call(hass, "next_episode", title="Dark")
+    assert (title["status"], title["hint"], title["watched"]) == ("watched", None, "2026-05-01")
+
+    # Ein Datum von früher bleibt, auch wenn heute noch eines dazukam
+    freezer.move_to("2026-06-01 12:00:00")
+    library.watch_again(library.find(user, "Dark"))
+    title = await call(hass, "set_progress", title="Dark", season=1, episode=3)
+    assert (title["watched"], title["earlier"]) == ("2026-05-01", [])
+
+
+async def test_undo_next_episode(hass, entry, freezer, people, hass_ws_client):
+    client = await hass_ws_client(hass)
+    me, anna, _ = people
+    library = entry.runtime_data
+    freezer.move_to("2026-05-01 12:00:00")
+    await add_series(hass)
+    await call(hass, "set_progress", title="Dark", season=2, episode=1)
+    mine = library.titles[0]
+    library.set_companions(mine, [anna])
+    hers = library.get_tmdb(anna, "tv", 100)
+    before = [library.as_json(t) for t in (mine, hers)]
+
+    async def send(command):
+        await client.send_json_auto_id({"type": f"watchlist/{command}", "title_id": mine.id})
+        return await client.receive_json()
+
+    freezer.move_to("2026-05-02 12:00:00")
+    await send("next_episode")
+    assert (mine.status, hers.status, hers.watched) == ("watched", "watched", "2026-05-02")
+    assert (await send("undo_next_episode"))["success"]
+    assert [library.as_json(t) for t in (mine, hers)] == before
+    assert not (await send("undo_next_episode"))["success"]  # nur einmal
+
+    # Wer inzwischen selbst etwas geändert hat, behält es
+    await send("next_episode")
+    library.set_watched_date(hers, "2026-04-30")
+    library.set_watched_date(mine, "2026-05-02")
+    assert mine.watched == hers.watched == "2026-05-02"
+    library.set_progress(hers, 1, 1)
+    assert (await send("undo_next_episode"))["success"]
+    assert (mine.position, hers.position) == ((2, 1), (1, 1))
+    await send("next_episode")
+    library.set_progress(mine, 1, 2)
+    assert not (await send("undo_next_episode"))["success"]
+    assert mine.position == (1, 2)
+
+
+async def test_companions_of_series_with_missing_season(hass, entry, people):
+    me, anna, ben = people
+    library = entry.runtime_data
+    await add_series(hass, "watched")
+    mine = library.titles[0]
+    library.set_companions(mine, [anna])
+    hers = library.get_tmdb(anna, "tv", 100)
+    library.set_progress(mine, 1, 3)  # gilt nur für mich
+    assert (hers.position, hers.status, hers.incomplete) == ((2, 2), "watched", False)
+    library.set_companions(mine, [ben])
+    his = library.get_tmdb(ben, "tv", 100)
+    assert (his.position, his.status, his.hint) == ((1, 3), "watched", "incomplete")
+
+
+@pytest.mark.parametrize(
+    ("typed", "sent"),
+    [
+        ("Tote Mäd", "Tote Mad"),
+        ("Großstadtrev", "Grossstadtrev"),
+        ("Ma\u0308d", "Mad"),
+        ("が й", "が й"),
+    ],
+)
+async def test_search_without_accents(hass, tmdb, entry, typed, sent):
+    await entry.runtime_data.client.async_search(typed)
+    assert {call[1].query["query"] for call in tmdb.mock_calls if "search" in call[1].path} == {sent}
+
+
 async def test_running_series_from_0_3_0_start_with_date(hass, tmdb, hass_storage):
     old = {
         **{"id": "a", "user_id": "u", "tmdb_id": 100, "media_type": "tv", "title": "Dark"},

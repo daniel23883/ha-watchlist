@@ -36,7 +36,9 @@ const remainingText = ({ remaining: [episodes, seasons] }) => `Noch ${[
   episodes ? plural(episodes, "Folge", "Folgen") : "",
   seasons ? plural(seasons, "Staffel", "Staffeln") : "",
 ].filter(Boolean).join(" und ")}`;
+const hintText = (t) => (t.hint === "incomplete" ? remainingText(t) : HINTS[t.hint]);
 const BLOCK_ROWS = 3;
+const SNACK_TIME = 8000;
 // Für die Suche: Groß- und Kleinschreibung, Akzente und Umlautpunkte spielen keine Rolle
 const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const stars = (rating) => "★".repeat(rating) + "☆".repeat(5 - rating);
@@ -115,6 +117,7 @@ const STYLE = `
   .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .ph { height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px; font-size: 13px; overflow-wrap: anywhere; color: var(--secondary-text-color); }
   .tag { position: absolute; left: 6px; bottom: 6px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; }
+  .tag.open-end { top: 6px; bottom: auto; }
   .tag.new { top: 6px; bottom: auto; background: var(--accent-color, #ff9800); color: #000; font-weight: 500; }
   #own-query { margin-bottom: 12px; background: var(--card-background-color, #fff); }
   #lists > .hint { margin: 0 0 12px; }
@@ -185,6 +188,13 @@ const STYLE = `
   #p-next { margin-top: 8px; }
   .starpick button { background: none; color: #f5b301; font-size: 30px; padding: 0 3px; line-height: 1.1; }
   .starpick button.off { color: var(--disabled-text-color, #bbb); }
+  #snack { position: fixed; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); z-index: 20; width: fit-content; max-width: 480px; box-sizing: border-box; margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 16px; border-radius: 8px; background: #323232; color: #fff; font-size: 14px; }
+  #snack[hidden] { display: none; }
+  #snack .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #snack .what { flex: none; }
+  #snack #undo { flex: none; color: #8ecbff; }
+  .footer #snack { position: static; width: auto; max-width: none; margin: 0 0 8px; }
+  .footer #snack .what { flex: 1; }
   .actions { display: flex; justify-content: space-between; gap: 8px; }
   .error { color: var(--error-color, #db4437); font-size: 14px; }
   .error:not(:empty) { margin: 8px 0; }
@@ -243,7 +253,7 @@ class WatchlistPanel extends HTMLElement {
     this._query = "";
     this._genres = new Set();
     this._genreOpen = false;
-    this._expanded = new Set(); // aufgeklappte Blöcke
+    this._allUnfinished = false; // „Noch nicht zu Ende“ aufgeklappt
     this._names = new Map(); // Folgentitel je Serie und Staffel
     this._dialog = null; // {type: "detail", id} | {type: "add"} | {type: "about"}
     this._unsub = null;
@@ -345,16 +355,50 @@ class WatchlistPanel extends HTMLElement {
     return this._data?.titles.find((t) => t.id === id);
   }
 
+  // Eine Folge weiter, danach lässt sich der Tipp kurz zurücknehmen
+  async _advance(id) {
+    const result = await this._change("next_episode", id);
+    if (result) this._showSnack(result.title);
+  }
+
+  _showSnack(t) {
+    const snack = this._$("#snack");
+    snack.innerHTML = `
+      <span class="name">${esc(t.title)}</span><span class="what">${ep(t.season, t.episode)} eingetragen</span>
+      <button class="flat" id="undo">Rückgängig</button>`;
+    snack.hidden = false;
+    this._placeSnack();
+    snack.querySelector("#undo").addEventListener("click", () => {
+      this._hideSnack();
+      this._change("undo_next_episode", t.id);
+    });
+    clearTimeout(this._snackTimer);
+    this._snackTimer = setTimeout(() => this._hideSnack(), SNACK_TIME);
+  }
+
+  _hideSnack() {
+    clearTimeout(this._snackTimer);
+    this._$("#snack").hidden = true;
+  }
+
+  // Im Dialog steht die Leiste über den Knöpfen, sonst würde sie sie verdecken
+  _placeSnack() {
+    const footer = this._$(".footer");
+    if (footer) footer.prepend(this._$("#snack"));
+    else this.shadowRoot.append(this._$("#snack"));
+  }
+
   async _change(type, id, data = {}) {
     const errEl = () => this._$("#err") || this._$("#main-err");
     const before = errEl();
     if (before) before.textContent = "";
     try {
-      await this._ws(type, { title_id: id, ...data });
+      return await this._ws(type, { title_id: id, ...data });
     } catch (err) {
       const el = errEl();
       if (el) el.textContent = err.message || String(err);
       this._refreshDetail();
+      return undefined;
     }
   }
 
@@ -378,7 +422,8 @@ class WatchlistPanel extends HTMLElement {
         <button class="icon" id="add" title="Hinzufügen" aria-label="Hinzufügen"><ha-icon icon="mdi:plus"></ha-icon><span class="long">Hinzufügen</span></button>
       </div>
       <main id="main"><div class="empty">Wird geladen …</div></main>
-      <div id="dialog"></div>`;
+      <div id="dialog"></div>
+      <div id="snack" role="status" hidden></div>`;
     this._$("#add").addEventListener("click", () => this._openAdd());
     this._$("#about").addEventListener("click", () => this._openAbout());
     this.shadowRoot.querySelectorAll("[data-view]").forEach((b) =>
@@ -410,8 +455,9 @@ class WatchlistPanel extends HTMLElement {
     const byTitle = (a, b) => a.title.localeCompare(b.title, "de", { sensitivity: "base", numeric: true });
     if (this._tab === "watchlist") return titles.sort(byTitle);
     if (this._tab === "watched") {
+      const isNew = (t) => !!t.hint && t.hint !== "incomplete";
       // Neue Staffeln zuerst, dann nach „Gesehen am“
-      return titles.sort((a, b) => !!b.hint - !!a.hint || (b.watched || "").localeCompare(a.watched || "") || byTitle(a, b));
+      return titles.sort((a, b) => isNew(b) - isNew(a) || (b.watched || "").localeCompare(a.watched || "") || byTitle(a, b));
     }
     const last = (t) => t.progress_changed || t.status_changed;
     return titles.sort((a, b) => !!b.next_episode - !!a.next_episode || last(b).localeCompare(last(a)));
@@ -454,7 +500,7 @@ class WatchlistPanel extends HTMLElement {
     if (menuScroll) main.querySelector(".menu")?.scrollTo(0, menuScroll);
     main.querySelectorAll("[data-expand]").forEach((el) =>
       el.addEventListener("click", () => {
-        if (!this._expanded.delete(el.dataset.expand)) this._expanded.add(el.dataset.expand);
+        this._allUnfinished = !this._allUnfinished;
         this._renderMain();
       }));
     main.querySelectorAll("[data-tab]").forEach((el) =>
@@ -462,7 +508,7 @@ class WatchlistPanel extends HTMLElement {
     main.querySelectorAll("[data-open]").forEach((el) =>
       el.addEventListener("click", () => this._openDetail(el.dataset.open)));
     main.querySelectorAll("[data-next]").forEach((el) =>
-      el.addEventListener("click", () => { el.disabled = true; this._change("next_episode", el.dataset.next); }));
+      el.addEventListener("click", () => { el.disabled = true; this._advance(el.dataset.next); }));
     main.querySelector("#add-empty")?.addEventListener("click", () => this._openAdd());
     main.querySelector("#add-found")?.addEventListener("click", () =>
       this._openAdd({ type: "add", seq: 0, results: [], kind: "all", query: this._query.trim() }));
@@ -524,28 +570,24 @@ class WatchlistPanel extends HTMLElement {
 
   // Zwei gleich aussehende Blöcke: links nach Datum, rechts angefangene Serien
   _blocksHtml() {
-    const recent = this._data.recent.map((id) => this._title(id));
-    const shown = new Set(this._visible("recent", recent));
-    const unfinished = this._data.unfinished.map((id) => this._title(id)).filter((t) => !shown.has(t));
+    const recent = this._data.recent.slice(0, BLOCK_ROWS).map((id) => this._title(id));
+    const unfinished = this._data.unfinished.map((id) => this._title(id)).filter((t) => !recent.includes(t));
+    const all = this._allUnfinished;
     const blocks = [
       this._blockHtml("recent", "Zuletzt geschaut", recent, (t) =>
         [formatDate(t.last_seen), t.status === "watching" ? withName(progressText(t), t.episode_name) : TYPE_LABEL[t.media_type]]),
-      this._blockHtml("unfinished", "Noch nicht zu Ende", unfinished, (t) => [remainingText(t), progressText(t)]),
+      this._blockHtml("unfinished", "Noch nicht zu Ende", all ? unfinished : unfinished.slice(0, BLOCK_ROWS), (t) => [remainingText(t), progressText(t)],
+        unfinished.length > BLOCK_ROWS ? `<button class="flat" data-expand data-key="expand" aria-expanded="${all}">${all ? "Weniger anzeigen" : `Alle ${unfinished.length} anzeigen`}</button>` : ""),
     ].join("");
     return blocks && `<div class="blocks">${blocks}</div>`;
   }
 
-  _visible(key, titles) {
-    return this._expanded.has(key) ? titles : titles.slice(0, BLOCK_ROWS);
-  }
-
-  _blockHtml(key, heading, titles, hint) {
+  _blockHtml(key, heading, titles, hint, more = "") {
     if (!titles.length) return "";
-    const open = this._expanded.has(key);
     return `
       <section class="card block">
         <h2>${heading}</h2>
-        ${this._visible(key, titles).map((t) => `
+        ${titles.map((t) => `
           <div class="item">
             <button class="open" data-open="${esc(t.id)}" data-key="${key}-${esc(t.id)}">
               <div class="poster">${this._poster(t, "w154")}</div>
@@ -553,7 +595,7 @@ class WatchlistPanel extends HTMLElement {
             </button>
             ${t.next_episode ? `<button data-next="${esc(t.id)}" data-key="${key}next-${esc(t.id)}" aria-label="Eine Folge weiter: ${ep(...t.next_episode)}" title="${esc(withName(ep(...t.next_episode), t.next_episode_name))}"><span class="wide">Eine Folge weiter: </span><span class="slim">✓ </span>${ep(...t.next_episode)}</button>` : ""}
           </div>`).join("")}
-        ${titles.length > BLOCK_ROWS ? `<button class="flat" data-expand="${key}" data-key="${key}-expand" aria-expanded="${open}">${open ? "Weniger anzeigen" : `Alle ${titles.length} anzeigen`}</button>` : ""}
+        ${more}
       </section>`;
   }
 
@@ -569,7 +611,7 @@ class WatchlistPanel extends HTMLElement {
       <div class="tile">
         <button class="open" data-open="${esc(t.id)}" data-key="tile-${esc(t.id)}">
           <div class="poster">${this._poster(t)}
-            ${t.status === "watched" && t.hint ? `<span class="tag new">${HINTS[t.hint]}</span>` : ""}
+            ${t.status === "watched" && t.hint ? `<span class="tag ${t.hint === "incomplete" ? "open-end" : "new"}">${hintText(t)}</span>` : ""}
             ${t.status === "watched" ? `<span class="tag">${TYPE_LABEL[t.media_type]}</span>` : ""}
           </div>
           <div class="ttl">${esc(t.title)}</div>
@@ -617,6 +659,7 @@ class WatchlistPanel extends HTMLElement {
     if (!this._dialog) this._returnFocus = this.shadowRoot.activeElement?.dataset?.key;
     this._dialog = state;
     const host = this._$("#dialog");
+    this.shadowRoot.append(this._$("#snack"));
     host.innerHTML = `
       <div class="overlay">
         <div class="dialog" role="dialog" aria-modal="true" aria-label="${esc(heading)}" tabindex="-1">
@@ -626,6 +669,7 @@ class WatchlistPanel extends HTMLElement {
           ${actions ? `<div class="footer"><div class="error" id="err" role="alert"></div><div class="actions">${actions}</div></div>` : ""}
         </div>
       </div>`;
+    this._placeSnack();
     this._pushHistory();
     const overlay = host.querySelector(".overlay");
     overlay.addEventListener("mousedown", (ev) => { if (ev.target === overlay) this._closeDialog(); });
@@ -638,6 +682,7 @@ class WatchlistPanel extends HTMLElement {
   _closeDialog(fromBack = false) {
     this._saveNotes();
     this._dialog = null;
+    this.shadowRoot.append(this._$("#snack"));
     this._$("#dialog").innerHTML = "";
     if (this._histPushed) {
       this._histPushed = false;
@@ -851,7 +896,7 @@ class WatchlistPanel extends HTMLElement {
       ${this._episodeRow(t.seasons, season, season === t.season ? t.episode : 0)}
       ${t.episode_name && season === t.season ? `<div class="sub ep" style="margin-top:8px">${esc(`${ep(t.season, t.episode)} · ${t.episode_name}`)}</div>` : ""}
       ${t.next_episode ? `<button id="p-next">Eine Folge weiter: ${ep(...t.next_episode)}</button>` : ""}
-      ${t.hint ? `<div class="sub" style="margin-top:8px">${HINTS[t.hint]}</div>` : ""}
+      ${t.hint ? `<div class="sub" style="margin-top:8px">${hintText(t)}</div>` : ""}
       <div><a class="more" href="${tmdbUrl(t)}" target="_blank" rel="noreferrer">Mehr auf TMDB${t.season ? ` zu ${ep(t.season, t.episode)}` : ""}</a></div>`;
     box.querySelector("#p-season").addEventListener("change", (ev) => {
       const value = +ev.target.value;
@@ -863,7 +908,7 @@ class WatchlistPanel extends HTMLElement {
     });
     box.querySelector("#p-next")?.addEventListener("click", (ev) => {
       ev.target.disabled = true;
-      this._change("next_episode", t.id);
+      this._advance(t.id);
     });
     this._fillNames(t, season);
     if (focusId?.startsWith("p-")) box.querySelector(`#${focusId}`)?.focus();

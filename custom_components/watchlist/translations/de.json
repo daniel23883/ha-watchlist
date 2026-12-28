@@ -225,6 +225,9 @@
     "no_next_episode": {
       "message": "Von „{title}“ gibt es noch keine weitere Folge."
     },
+    "undo_impossible": {
+      "message": "„{title}“ wurde inzwischen geändert, Rückgängig geht nicht mehr."
+    },
     "date_only_watched": {
       "message": "„Gesehen am“ gibt es nur bei gesehenen Titeln."
     },

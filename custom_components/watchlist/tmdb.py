@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import json
 import re
 from typing import Any
+import unicodedata
 
 import aiohttp
 
@@ -28,8 +29,19 @@ from .const import (
 
 _TIMEOUT = aiohttp.ClientTimeout(total=15)
 _MAX_RESULTS = 20
+# Akzente nur an lateinischen Buchstaben, in anderen Schriften gehören sie zum Zeichen
+_ACCENTS = re.compile(r"([A-Za-z])[\u0300-\u036f]+")
 # Platzhalter, die TMDB ohne deutschen Folgentitel liefert
 _NO_TITLE = re.compile(r"(Folge|Episode) \d+")
+
+
+def _plain(text: str) -> str:
+    """ä, ö, ü, é und ß als a, o, u, e und ss.
+
+    Angefangene Wörter findet TMDB nur in dieser Schreibweise, ganze Wörter in beiden.
+    """
+    text = _ACCENTS.sub(r"\1", unicodedata.normalize("NFD", text))
+    return unicodedata.normalize("NFC", text).replace("ß", "ss").replace("ẞ", "SS")
 
 
 class TmdbError(Exception):
@@ -130,7 +142,7 @@ class TmdbClient:
             *(
                 self._get(
                     f"/search/{kind}",
-                    query=query,
+                    query=_plain(query),
                     language=TMDB_LANGUAGE,
                     include_adult="false",
                 )
@@ -141,11 +153,11 @@ class TmdbClient:
         results: list[SearchResult] = []
         for kind, data in zip(types, answers, strict=True):
             results.extend(_result(kind, raw) for raw in data.get("results", [])[:limit])
-        wanted = query.strip().casefold()
+        wanted = _plain(query.strip()).casefold()
         return sorted(
             results,
             key=lambda r: wanted
-            not in (r.title.casefold(), (r.original_title or "").casefold()),
+            not in (_plain(r.title).casefold(), _plain(r.original_title or "").casefold()),
         )
 
     async def async_details(self, media_type: str, tmdb_id: int) -> Details:

@@ -225,6 +225,9 @@
     "no_next_episode": {
       "message": "There is no further episode of \"{title}\" yet."
     },
+    "undo_impossible": {
+      "message": "\"{title}\" has changed since then, undo is no longer possible."
+    },
     "date_only_watched": {
       "message": "Only watched titles have a watched date."
     },

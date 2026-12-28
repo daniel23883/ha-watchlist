@@ -39,6 +39,19 @@ _LOGGER = logging.getLogger(__name__)
 
 _SAVE_DELAY = 1
 
+# Was „Eine Folge weiter“ ändert und „Rückgängig“ wiederherstellt
+_WATCH_STATE = (
+    "status",
+    "season",
+    "episode",
+    "watched",
+    "earlier",
+    "incomplete",
+    "status_changed",
+    "progress_changed",
+    "last_watched",
+)
+
 
 def _error(key: str, **placeholders: str) -> ServiceValidationError:
     return ServiceValidationError(
@@ -86,6 +99,8 @@ class Title(Details):
     added: str = field(default_factory=_now)
     status_changed: str = field(default_factory=_now)
     progress_changed: str | None = None
+    # Unter „Gesehen“, obwohl erschienene Folgen fehlen: Fortschritt von Hand zurückgestellt
+    incomplete: bool = False
     last_watched: str | None = None  # zuletzt „Eine Folge weiter“, Nachträge zählen nicht
     refreshed: str = field(default_factory=_now)
 
@@ -148,6 +163,8 @@ class Title(Details):
         if self.media_type != TYPE_TV:
             return None
         if self.status == STATUS_WATCHED and self.aired > self.position:
+            if self.incomplete:
+                return "incomplete"
             return "new_season" if self.aired[0] > self.position[0] else "new_episodes"
         if self.status == STATUS_WATCHING and self.up_to_date:
             return "up_to_date"
@@ -194,6 +211,8 @@ class WatchLibrary:
         self._names: dict[str, dict[str, list[str]]] = {}
         self._stale_names: set[tuple[int, int]] = set()
         self._loading_names = False
+        # Letztes „Eine Folge weiter“ je Benutzer: {Titel-ID: (Stand vorher, Stand nachher)}
+        self._undo: dict[str, dict[str, tuple[dict[str, Any], dict[str, Any]]]] = {}
 
     async def async_load(self) -> None:
         """Titel aus dem Speicher laden."""
@@ -417,7 +436,7 @@ class WatchLibrary:
         title = Title(**asdict(details), user_id=user_id, rating=rating)
         self._apply_status(title, status)
         if progress:
-            self._apply_progress(title, *progress)
+            self._apply_progress(title, *progress, by_hand=True)
         if watched is not None and status == STATUS_WATCHED:
             title.watched = _watched_date(watched)
         self._insert(title)
@@ -444,7 +463,7 @@ class WatchLibrary:
     @callback
     def set_progress(self, title: Title, season: int, episode: int) -> None:
         """Zuletzt gesehene Folge eintragen (0, 0 setzt den Fortschritt zurück)."""
-        self._apply_progress(title, season, episode)
+        self._apply_progress(title, season, episode, by_hand=True)
         self._share(title)
         self._changed()
 
@@ -486,9 +505,17 @@ class WatchLibrary:
                 other.season, other.episode = title.position
                 other.progress_changed = _now()
                 other.last_watched = max(other.last_watched or "", title.last_watched or "") or None
-            if title.status == STATUS_WATCHED:
+            if title.incomplete:
+                # Unter „Gesehen“ mit fehlenden Folgen: Eine begonnene Liste bleibt, wie sie ist.
+                if other.status == STATUS_WATCHLIST:
+                    self._finish(other, title.watched)
+                    behind = True
+                if behind and other.status == STATUS_WATCHED:
+                    other.incomplete = True
+            elif title.status == STATUS_WATCHED:
                 if other.position == title.position:
                     self._finish(other, title.watched)
+                    other.incomplete = False
             elif behind or (
                 other.status == STATUS_WATCHLIST and other.position == title.position
             ):
@@ -508,7 +535,9 @@ class WatchLibrary:
 
     # Einzelne Angaben ------------------------------------------------
 
-    def _apply_progress(self, title: Title, season: int, episode: int) -> None:
+    def _apply_progress(
+        self, title: Title, season: int, episode: int, *, by_hand: bool = False
+    ) -> None:
         if title.media_type != TYPE_TV:
             raise _error("series_only")
         if not season and not episode:
@@ -522,6 +551,15 @@ class WatchLibrary:
         further = (season, episode) > title.position
         title.season, title.episode = season, episode
         title.progress_changed = _now()
+        if by_hand and title.status == STATUS_WATCHED and not title.up_to_date:
+            # Wer eine gesehene Serie nur korrigiert, schaut sie nicht gerade.
+            title.incomplete = True
+            if not further:
+                self._undo_today(title)
+                if title.earlier and not title.watched:
+                    title.watched = title.earlier.pop()
+            return
+        title.incomplete = False
         if not title.up_to_date or title.season_running:
             if not further:
                 self._undo_today(title)
@@ -540,9 +578,34 @@ class WatchLibrary:
         following = title.next_episode
         if following is None:
             raise _error("no_next_episode", title=title.title)
+        shared = (self.get_tmdb(u, title.media_type, title.tmdb_id) for u in title.companions)
+        before = {t.id: self._watch_state(t) for t in (title, *shared) if t}
         self._apply_progress(title, *following)
         title.last_watched = _now()
         self._share(title)
+        self._undo[title.user_id] = {
+            key: (state, after)
+            for key, state in before.items()
+            if (after := self._watch_state(self._titles[key])) != state
+        }
+        self._changed()
+
+    @staticmethod
+    def _watch_state(title: Title) -> dict[str, Any]:
+        return {key: deepcopy(getattr(title, key)) for key in _WATCH_STATE}
+
+    @callback
+    def undo_advance(self, title: Title) -> None:
+        """Das letzte „Eine Folge weiter“ zurücknehmen, auch bei den Mitschauenden."""
+        states = self._undo.get(title.user_id, {})
+        if title.id not in states or self._watch_state(title) != states[title.id][1]:
+            raise _error("undo_impossible", title=title.title)
+        del self._undo[title.user_id]
+        for key, (before, after) in states.items():
+            # Wer den Titel inzwischen selbst geändert hat, behält seinen Stand.
+            if (other := self._titles.get(key)) and self._watch_state(other) == after:
+                for name, value in before.items():
+                    setattr(other, name, value)
         self._changed()
 
     @callback
@@ -601,6 +664,7 @@ class WatchLibrary:
             return
         title.earlier = title.finished
         title.watched = None
+        title.incomplete = False
         title.status = status
         title.status_changed = _now()
 

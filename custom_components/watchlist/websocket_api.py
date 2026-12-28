@@ -36,6 +36,7 @@ def async_setup(hass: HomeAssistant) -> None:
         ws_add,
         ws_update,
         ws_next,
+        ws_undo_next,
         ws_delete,
     ):
         websocket_api.async_register_command(hass, command)
@@ -242,6 +243,17 @@ async def ws_next(hass, library, connection, msg) -> dict[str, Any]:
     """Eine Folge weiter."""
     title = library.find(connection.user.id, msg["title_id"])
     library.advance(title)
+    return {"title": library.as_json(title)}
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/undo_next_episode", vol.Required("title_id"): str}
+)
+@_command
+async def ws_undo_next(hass, library, connection, msg) -> dict[str, Any]:
+    """„Eine Folge weiter“ zurücknehmen."""
+    title = library.find(connection.user.id, msg["title_id"])
+    library.undo_advance(title)
     return {"title": library.as_json(title)}
 
 
