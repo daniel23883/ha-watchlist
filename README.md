@@ -20,6 +20,7 @@ Es ist das Geschwisterchen vom [Bücherschaf](https://github.com/daniel23883/ha-
 - **Fortschritt bei Serien:** zuletzt gesehene Staffel und Folge, mit einem Tipp eine Folge weiter,
   dazu Folgentitel, das Datum der nächsten Folge und ob die Serie läuft, beendet oder abgesetzt ist.
 - **Bewertung** mit 1 bis 5 Sternen für die ganze Serie oder den Film, dazu Notizen und, wenn du magst, das Datum.
+- **Suche in deinen Listen:** ein paar Buchstaben zeigen, ob und wo ein Titel schon eingetragen ist.
 - **Suche** bei TMDB über Serien und Filme zusammen. Ein Tipp auf einen Treffer öffnet den Dialog,
   in dem du Liste, Folge, Bewertung oder Datum einträgst.
 - **Streaming-Anbieter:** bei welchen Diensten ein Titel in Deutschland im Abo läuft.

@@ -37,6 +37,8 @@ const remainingText = ({ remaining: [episodes, seasons] }) => `Noch ${[
   seasons ? plural(seasons, "Staffel", "Staffeln") : "",
 ].filter(Boolean).join(" und ")}`;
 const BLOCK_ROWS = 3;
+// Für die Suche: Groß- und Kleinschreibung, Akzente und Umlautpunkte spielen keine Rolle
+const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const stars = (rating) => "★".repeat(rating) + "☆".repeat(5 - rating);
 const num = (n, digits = 0) => n.toLocaleString("de-DE", { maximumFractionDigits: digits });
 // Datum JJJJ-MM-TT ohne Umweg über die Zeitzone
@@ -114,6 +116,8 @@ const STYLE = `
   .ph { height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px; font-size: 13px; overflow-wrap: anywhere; color: var(--secondary-text-color); }
   .tag { position: absolute; left: 6px; bottom: 6px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; }
   .tag.new { top: 6px; bottom: auto; background: var(--accent-color, #ff9800); color: #000; font-weight: 500; }
+  #own-query { margin-bottom: 12px; background: var(--card-background-color, #fff); }
+  #lists > .hint { margin: 0 0 12px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
   .chip { background: transparent; color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 16px; padding: 5px 14px; font-size: 14px; }
   .genre { position: relative; }
@@ -236,6 +240,7 @@ class WatchlistPanel extends HTMLElement {
     this._view = "lists";
     this._tab = "watching";
     this._type = "all";
+    this._query = "";
     this._genres = new Set();
     this._genreOpen = false;
     this._expanded = new Set(); // aufgeklappte Blöcke
@@ -419,26 +424,21 @@ class WatchlistPanel extends HTMLElement {
     if (this._view === "stats") { this._renderStats(main); return; }
 
     const focusKey = this.shadowRoot.activeElement?.dataset?.key;
-    const { titles } = this._data;
-    const typed = titles.filter((t) => this._type === "all" || t.media_type === this._type);
-    const genres = [...new Set(typed.flatMap((t) => t.genres))].sort((a, b) => a.localeCompare(b, "de"));
-    // Ein gewähltes Genre kann mit dem letzten passenden Titel oder dem Wechsel der Art wegfallen
-    this._genres = new Set(genres.filter((g) => this._genres.has(g)));
-    const visible = typed.filter((t) => !this._genres.size || t.genres.some((g) => this._genres.has(g)));
-    const shelf = this._sorted(visible.filter((t) => t.status === this._tab));
-
     const menuScroll = this._$(".menu")?.scrollTop;
-    main.innerHTML = `
-      ${this._blocksHtml()}
-      <div class="error" id="main-err" role="alert"></div>
-      <div class="chips">
-        ${TYPES.map((t) => `<button class="chip ${t.key === this._type ? "active" : ""}" data-type="${t.key}" data-key="type-${t.key}" aria-pressed="${t.key === this._type}">${t.label}</button>`).join("")}
-        ${genres.length ? this._genreHtml(genres) : ""}
-      </div>
-      <div class="tabs">
-        ${LISTS.map((l) => `<button class="tab ${l.key === this._tab ? "active" : ""}" data-tab="${l.key}" data-key="tab-${l.key}" aria-pressed="${l.key === this._tab}">${l.label} (${visible.filter((t) => t.status === l.key).length})</button>`).join("")}
-      </div>
-      ${shelf.length ? `<div class="grid">${shelf.map((t) => this._tileHtml(t)).join("")}</div>` : this._emptyHtml()}`;
+    // Das Suchfeld bleibt beim Aktualisieren stehen, sonst schließt sich beim Tippen die Tastatur
+    if (!this._$("#lists")) {
+      main.innerHTML = `
+        <div id="blocks"></div>
+        <div class="error" id="main-err" role="alert"></div>
+        <input type="search" id="own-query" placeholder="In deinen Listen suchen" aria-label="In deinen Listen suchen" autocomplete="off" maxlength="200">
+        <div id="lists"></div>`;
+      this._$("#own-query").addEventListener("input", (ev) => { this._query = ev.target.value; this._renderMain(); });
+    }
+    const input = this._$("#own-query");
+    if (input.value !== this._query) input.value = this._query;
+    input.hidden = !this._data.titles.length;
+    this._$("#blocks").innerHTML = this._blocksHtml();
+    this._$("#lists").innerHTML = this._query.trim() ? this._foundHtml() : this._listsHtml();
 
     main.querySelectorAll("[data-type]").forEach((el) =>
       el.addEventListener("click", () => { this._type = el.dataset.type; this._renderMain(); }));
@@ -464,7 +464,42 @@ class WatchlistPanel extends HTMLElement {
     main.querySelectorAll("[data-next]").forEach((el) =>
       el.addEventListener("click", () => { el.disabled = true; this._change("next_episode", el.dataset.next); }));
     main.querySelector("#add-empty")?.addEventListener("click", () => this._openAdd());
+    main.querySelector("#add-found")?.addEventListener("click", () =>
+      this._openAdd({ type: "add", seq: 0, results: [], kind: "all", query: this._query.trim() }));
     if (focusKey) main.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus();
+  }
+
+  _listsHtml() {
+    const typed = this._data.titles.filter((t) => this._type === "all" || t.media_type === this._type);
+    const genres = [...new Set(typed.flatMap((t) => t.genres))].sort((a, b) => a.localeCompare(b, "de"));
+    // Ein gewähltes Genre kann mit dem letzten passenden Titel oder dem Wechsel der Art wegfallen
+    this._genres = new Set(genres.filter((g) => this._genres.has(g)));
+    const visible = typed.filter((t) => !this._genres.size || t.genres.some((g) => this._genres.has(g)));
+    const shelf = this._sorted(visible.filter((t) => t.status === this._tab));
+    return `
+      <div class="chips">
+        ${TYPES.map((t) => `<button class="chip ${t.key === this._type ? "active" : ""}" data-type="${t.key}" data-key="type-${t.key}" aria-pressed="${t.key === this._type}">${t.label}</button>`).join("")}
+        ${genres.length ? this._genreHtml(genres) : ""}
+      </div>
+      <div class="tabs">
+        ${LISTS.map((l) => `<button class="tab ${l.key === this._tab ? "active" : ""}" data-tab="${l.key}" data-key="tab-${l.key}" aria-pressed="${l.key === this._tab}">${l.label} (${visible.filter((t) => t.status === l.key).length})</button>`).join("")}
+      </div>
+      ${shelf.length ? `<div class="grid">${shelf.map((t) => this._tileHtml(t)).join("")}</div>` : this._emptyHtml()}`;
+  }
+
+  // Treffer aus allen drei Listen, unabhängig von den Filtern
+  _foundHtml() {
+    const words = plain(this._query).split(/\s+/).filter(Boolean);
+    const found = this._data.titles
+      .filter((t) => {
+        const names = plain(`${t.title} ${t.original_title || ""}`);
+        return words.every((word) => names.includes(word));
+      })
+      .sort((a, b) => a.title.localeCompare(b.title, "de", { sensitivity: "base", numeric: true }));
+    return found.length
+      ? `<div class="hint" role="status">${plural(found.length, "Treffer", "Treffer")} in deinen Listen</div>
+        <div class="grid">${found.map((t) => this._tileHtml(t, true)).join("")}</div>`
+      : `<div class="empty">„${esc(this._query.trim())}“ steht noch in keiner deiner Listen.<br><button id="add-found">Bei TMDB suchen</button></div>`;
   }
 
   // Mehrere Genres: Es erscheint alles, was mindestens eines davon hat.
@@ -522,9 +557,9 @@ class WatchlistPanel extends HTMLElement {
       </section>`;
   }
 
-  _tileHtml(t) {
+  _tileHtml(t, showList = false) {
     const watching = t.status === "watching";
-    const lines = [];
+    const lines = showList ? [LIST_LABEL[t.status]] : [];
     if (watching) lines.push(withName(progressText(t), t.episode_name));
     if (watching && t.hint && !this._nextHint(t)) lines.push(HINTS[t.hint]);
     if (t.status === "watchlist") lines.push([TYPE_LABEL[t.media_type], t.year].filter(Boolean).join(" · "));
@@ -920,6 +955,7 @@ class WatchlistPanel extends HTMLElement {
     let timer;
     query.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 400); });
     query.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { clearTimeout(timer); search(); } });
+    if (state.query && !state.results.length) search();
   }
 
   _existing(r) {
@@ -1000,6 +1036,7 @@ class WatchlistPanel extends HTMLElement {
         const { title } = await this._ws("add", data);
         // Die Liste zeigen, in der der Titel jetzt steht
         this._view = "lists";
+        this._query = "";
         this._tab = title.status;
         if (this._type !== title.media_type) this._type = "all";
         if (!title.genres.some((g) => this._genres.has(g))) this._genres.clear();
