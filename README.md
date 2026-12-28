@@ -1,5 +1,7 @@
 # Sofaschaf für Home Assistant
 
+<img src="custom_components/watchlist/brand/icon.png" alt="Sofaschaf: Schaf in einer Decke mit Popcorn vor dem Fernseher" width="160">
+
 Das **Sofaschaf** merkt sich in Home Assistant, welche Serien und Filme du gesehen hast, bei welcher
 Folge du gerade bist und was du noch sehen möchtest. Es bringt eine eigene Seite in der Seitenleiste
 mit. Titel, deutsche Beschreibungen und Poster kommen von
