@@ -13,6 +13,8 @@
     "set_progress": { "service": "mdi:television-play" },
     "next_episode": { "service": "mdi:skip-next" },
     "rate": { "service": "mdi:star" },
-    "set_watched_date": { "service": "mdi:calendar-check" }
+    "set_watched_date": { "service": "mdi:calendar-check" },
+    "set_notes": { "service": "mdi:note-edit" },
+    "get_titles": { "service": "mdi:format-list-bulleted" }
   }
 }

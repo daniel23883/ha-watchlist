@@ -13,8 +13,9 @@ STORAGE_VERSION: Final = 2
 
 STATUS_WATCHLIST: Final = "watchlist"  # Merkliste
 STATUS_WATCHING: Final = "watching"  # Schaue ich gerade (nur Serien)
+STATUS_PAUSED: Final = "paused"  # Nicht zu Ende gesehen (nur Serien)
 STATUS_WATCHED: Final = "watched"  # Gesehen
-STATUSES: Final = (STATUS_WATCHLIST, STATUS_WATCHING, STATUS_WATCHED)
+STATUSES: Final = (STATUS_WATCHLIST, STATUS_WATCHING, STATUS_PAUSED, STATUS_WATCHED)
 
 TYPE_TV: Final = "tv"
 TYPE_MOVIE: Final = "movie"
@@ -32,6 +33,7 @@ ATTR_STATUS: Final = "status"
 ATTR_SEASON: Final = "season"
 ATTR_EPISODE: Final = "episode"
 ATTR_RATING: Final = "rating"
+ATTR_NOTES: Final = "notes"
 ATTR_DATE: Final = "date"
 ATTR_PERSON: Final = "person"
 
@@ -41,6 +43,8 @@ SERVICE_SET_PROGRESS: Final = "set_progress"
 SERVICE_NEXT_EPISODE: Final = "next_episode"
 SERVICE_RATE: Final = "rate"
 SERVICE_SET_WATCHED_DATE: Final = "set_watched_date"
+SERVICE_SET_NOTES: Final = "set_notes"
+SERVICE_GET_TITLES: Final = "get_titles"
 
 SIGNAL_UPDATED: Final = f"{DOMAIN}_updated"
 SIGNAL_NEW_USER: Final = f"{DOMAIN}_new_user"

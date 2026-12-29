@@ -25,6 +25,7 @@ from .const import (
     SERIES_RUNNING,
     SIGNAL_NEW_USER,
     SIGNAL_UPDATED,
+    STATUS_PAUSED,
     STATUS_WATCHED,
     STATUS_WATCHING,
     STATUS_WATCHLIST,
@@ -46,7 +47,6 @@ _WATCH_STATE = (
     "episode",
     "watched",
     "earlier",
-    "incomplete",
     "status_changed",
     "progress_changed",
     "last_watched",
@@ -99,8 +99,6 @@ class Title(Details):
     added: str = field(default_factory=_now)
     status_changed: str = field(default_factory=_now)
     progress_changed: str | None = None
-    # Unter „Gesehen“, obwohl erschienene Folgen fehlen: Fortschritt von Hand zurückgestellt
-    incomplete: bool = False
     last_watched: str | None = None  # zuletzt „Eine Folge weiter“, Nachträge zählen nicht
     refreshed: str = field(default_factory=_now)
 
@@ -162,11 +160,11 @@ class Title(Details):
         """Hinweis für die Kachel."""
         if self.media_type != TYPE_TV:
             return None
+        if self.status == STATUS_PAUSED and self.aired > self.position:
+            return "incomplete"
         if self.status == STATUS_WATCHED and self.aired > self.position:
-            if self.incomplete:
-                return "incomplete"
             return "new_season" if self.aired[0] > self.position[0] else "new_episodes"
-        if self.status == STATUS_WATCHING and self.up_to_date:
+        if self.status in (STATUS_WATCHING, STATUS_PAUSED) and self.up_to_date:
             return "up_to_date"
         return None
 
@@ -226,6 +224,9 @@ class WatchLibrary:
             if "last_watched" not in raw and raw.get("status") == STATUS_WATCHING:
                 # Bis Version 0.3.0 nicht gespeichert: die letzte Änderung am Fortschritt gilt.
                 self._titles[raw["id"]].last_watched = raw.get("progress_changed")
+            if raw.get("incomplete") and raw.get("status") == STATUS_WATCHED:
+                # In Version 0.5.0 blieben zurückgestellte Serien unter „Gesehen“.
+                self._move(self._titles[raw["id"]], STATUS_PAUSED)
         # Gelöschte Benutzer schauen nicht mehr mit.
         existing = {user.id for user in await self.hass.auth.async_get_users()}
         for title in self._titles.values():
@@ -356,6 +357,11 @@ class WatchLibrary:
             "next_episode_name": self.episode_name(title, following),
         }
 
+    def summary(self, title: Title) -> dict[str, Any]:
+        """Die eigenen Angaben in Kürze, zum Auslesen aller Titel."""
+        keys = ("id", "tmdb_id", "media_type", "title", "year", "status", "season", "episode")
+        return {key: getattr(title, key) for key in (*keys, "rating", "watched", "notes")}
+
     # Folgentitel -----------------------------------------------------
 
     def _names_outdated(self, tmdb_id: int, season: int) -> bool:
@@ -428,16 +434,21 @@ class WatchLibrary:
         progress: tuple[int, int] | None = None,
         watched: str | None = None,
         rating: int | None = None,
+        notes: str = "",
         companions: Iterable[str] = (),
     ) -> Title:
         """Titel hinzufügen. Ohne `watched` gilt heute, ein leerer Text heißt ohne Datum."""
         if existing := self.get_tmdb(user_id, details.media_type, details.tmdb_id):
             raise _error("title_exists", title=existing.title)
-        title = Title(**asdict(details), user_id=user_id, rating=rating)
+        title = Title(**asdict(details), user_id=user_id, rating=rating, notes=notes)
         self._apply_status(title, status)
         if progress:
             self._apply_progress(title, *progress, by_hand=True)
-        if watched is not None and status == STATUS_WATCHED:
+        if (
+            watched is not None
+            and title.status == STATUS_WATCHED
+            and status in (STATUS_WATCHED, STATUS_PAUSED)
+        ):
             title.watched = _watched_date(watched)
         self._insert(title)
         if companions:
@@ -505,17 +516,14 @@ class WatchLibrary:
                 other.season, other.episode = title.position
                 other.progress_changed = _now()
                 other.last_watched = max(other.last_watched or "", title.last_watched or "") or None
-            if title.incomplete:
-                # Unter „Gesehen“ mit fehlenden Folgen: Eine begonnene Liste bleibt, wie sie ist.
-                if other.status == STATUS_WATCHLIST:
-                    self._finish(other, title.watched)
-                    behind = True
-                if behind and other.status == STATUS_WATCHED:
-                    other.incomplete = True
+            if title.status == STATUS_PAUSED:
+                # Die Wahl der Liste gilt nur für einen selbst. Nur wer noch gar nicht
+                # angefangen hatte, bekommt die Serie dort, wo der Stand hinpasst.
+                if behind and other.status == STATUS_WATCHLIST:
+                    self._move(other, STATUS_PAUSED)
             elif title.status == STATUS_WATCHED:
                 if other.position == title.position:
                     self._finish(other, title.watched)
-                    other.incomplete = False
             elif behind or (
                 other.status == STATUS_WATCHLIST and other.position == title.position
             ):
@@ -544,22 +552,21 @@ class WatchLibrary:
             title.season = title.episode = title.last_watched = None
             if title.status == STATUS_WATCHED:
                 self._undo_today(title)
-                self._move(title, STATUS_WATCHING)
+                self._move(title, STATUS_PAUSED)
             return
         if not 1 <= episode <= dict(title.seasons).get(season, 0):
             raise _error("episode_unknown", episode=f"S{season} F{episode}")
         further = (season, episode) > title.position
         title.season, title.episode = season, episode
         title.progress_changed = _now()
-        if by_hand and title.status == STATUS_WATCHED and not title.up_to_date:
-            # Wer eine gesehene Serie nur korrigiert, schaut sie nicht gerade.
-            title.incomplete = True
-            if not further:
+        if by_hand and not title.up_to_date:
+            if title.status == STATUS_PAUSED:
+                return
+            if title.status == STATUS_WATCHED and not further:
+                # Wer eine gesehene Serie zurückstellt, schaut sie nicht gerade.
                 self._undo_today(title)
-                if title.earlier and not title.watched:
-                    title.watched = title.earlier.pop()
-            return
-        title.incomplete = False
+                self._move(title, STATUS_PAUSED)
+                return
         if not title.up_to_date or title.season_running:
             if not further:
                 self._undo_today(title)
@@ -647,7 +654,7 @@ class WatchLibrary:
         self._changed()
 
     def _apply_status(self, title: Title, status: str) -> None:
-        if title.media_type == TYPE_MOVIE and status == STATUS_WATCHING:
+        if title.media_type == TYPE_MOVIE and status in (STATUS_WATCHING, STATUS_PAUSED):
             raise _error("movie_not_watching")
         if status == STATUS_WATCHED and title.last_aired and not title.up_to_date:
             # Als gesehen markiert: Fortschritt auf die letzte erschienene Folge
@@ -664,7 +671,6 @@ class WatchLibrary:
             return
         title.earlier = title.finished
         title.watched = None
-        title.incomplete = False
         title.status = status
         title.status_changed = _now()
 
@@ -690,6 +696,7 @@ class WatchLibrary:
             for t in self._titles.values()
             if t.providers is None  # mit Version 0.1.0 hinzugefügt
             or (t.media_type == TYPE_TV and t.series_status is None)  # bis Version 0.2.0
+            or (t.media_type == TYPE_TV and t.season_names is None)  # bis Version 0.5.0
             or now - datetime.fromisoformat(t.refreshed)
             >= (REFRESH_ENDED if t.ended or t.media_type == TYPE_MOVIE else REFRESH_RUNNING)
         ]
@@ -708,6 +715,8 @@ class WatchLibrary:
         for copy in self._copies(title):
             copy.refreshed = _now()
             copy.providers = copy.providers or []
+            if copy.media_type == TYPE_TV:
+                copy.season_names = copy.season_names or {}
             if copy.media_type == TYPE_TV and copy.series_status is None:
                 copy.series_status = SERIES_ENDED if copy.ended else SERIES_RUNNING
         self._changed()

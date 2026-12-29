@@ -31,6 +31,7 @@ from .const import (
     ATTR_DATE,
     ATTR_EPISODE,
     ATTR_MEDIA_TYPE,
+    ATTR_NOTES,
     ATTR_PERSON,
     ATTR_RATING,
     ATTR_SEASON,
@@ -42,8 +43,10 @@ from .const import (
     REFRESH_CHECK_INTERVAL,
     REFRESH_PAUSE,
     SERVICE_ADD_TITLE,
+    SERVICE_GET_TITLES,
     SERVICE_NEXT_EPISODE,
     SERVICE_RATE,
+    SERVICE_SET_NOTES,
     SERVICE_SET_PROGRESS,
     SERVICE_SET_STATUS,
     SERVICE_SET_WATCHED_DATE,
@@ -123,6 +126,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         title = library.add(user_id, details, call.data[ATTR_STATUS])
         return {"title": library.as_json(title)}
 
+    async def get_titles(call: ServiceCall) -> ServiceResponse:
+        library = get_library(hass)
+        user_id = await async_resolve_user(hass, library, call.data.get(ATTR_PERSON), call.context)
+        return {
+            "titles": [
+                library.summary(title)
+                for title in library.titles_of(user_id)
+                if title.status == call.data.get(ATTR_STATUS, title.status)
+                and title.media_type == call.data.get(ATTR_MEDIA_TYPE, title.media_type)
+            ]
+        }
+
     def on_title(action):
         """Aktion, die einen vorhandenen Titel ändert und ihn zurückgibt."""
 
@@ -181,6 +196,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             on_title(lambda lib, title, data: lib.set_watched_date(title, data[ATTR_DATE])),
             vol.Schema({**_TITLE, vol.Required(ATTR_DATE): cv.string}),
         ),
+        (
+            SERVICE_SET_NOTES,
+            on_title(lambda lib, title, data: lib.set_notes(title, data[ATTR_NOTES])),
+            vol.Schema(
+                {
+                    **_TITLE,
+                    vol.Required(ATTR_NOTES): vol.All(cv.string, vol.Length(max=10000)),
+                }
+            ),
+        ),
     ):
         hass.services.async_register(
             DOMAIN,
@@ -189,6 +214,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             schema=schema,
             supports_response=SupportsResponse.OPTIONAL,
         )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_GET_TITLES,
+        get_titles,
+        schema=vol.Schema(
+            {
+                vol.Optional(ATTR_STATUS): vol.In(STATUSES),
+                vol.Optional(ATTR_MEDIA_TYPE): vol.In(MEDIA_TYPES),
+                **_PERSON,
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
     return True
 
 

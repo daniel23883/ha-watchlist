@@ -66,6 +66,7 @@
       "options": {
         "watchlist": "Watchlist",
         "watching": "Watching",
+        "paused": "Not finished",
         "watched": "Watched"
       }
     },
@@ -186,6 +187,42 @@
         "date": {
           "name": "Date",
           "description": "For example 2026-12-28."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Whose lists to use. Defaults to your own; required in automations once several people use Sofaschaf."
+        }
+      }
+    },
+    "set_notes": {
+      "name": "Write notes",
+      "description": "Sets the notes of a title for one person. Existing notes are replaced, an empty text removes them.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "Name (or part of it) or ID of the title."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "The new text."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Whose lists to use. Defaults to your own; required in automations once several people use Sofaschaf."
+        }
+      }
+    },
+    "get_titles": {
+      "name": "Get titles",
+      "description": "Returns all titles of a person with list, progress, stars, date and notes. Changes nothing.",
+      "fields": {
+        "status": {
+          "name": "List",
+          "description": "Only this list."
+        },
+        "media_type": {
+          "name": "Type",
+          "description": "Only series or only movies."
         },
         "person": {
           "name": "Person",

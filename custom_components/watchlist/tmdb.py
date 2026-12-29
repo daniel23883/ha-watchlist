@@ -33,6 +33,8 @@ _MAX_RESULTS = 20
 _ACCENTS = re.compile(r"([A-Za-z])[\u0300-\u036f]+")
 # Platzhalter, die TMDB ohne deutschen Folgentitel liefert
 _NO_TITLE = re.compile(r"(Folge|Episode) \d+")
+# Bei Staffeln steht der Platzhalter manchmal auch vor dem Namen: „Staffel 12: Delicate“
+_SEASON_NUMBER = re.compile(r"(Staffel|Season|Series) \d+(\s*[:–-]\s*|$)", re.IGNORECASE)
 
 
 def _plain(text: str) -> str:
@@ -86,6 +88,8 @@ class Details:
     providers: list[dict[str, str | None]] | None = None
     # Nur Serien: [Staffelnummer, Anzahl Folgen], ohne Specials
     seasons: list[list[int]] = field(default_factory=list)
+    # Eigene Namen der Staffeln: {"12": "Delicate"}, None solange noch nie abgefragt
+    season_names: dict[str, str] | None = None
     last_aired: list[int] | None = None
     next_air_date: str | None = None
     next_air_season: int | None = None
@@ -188,6 +192,12 @@ class TmdbClient:
             for s in data.get("seasons") or []
             if s.get("season_number") and s.get("episode_count")
         )
+        details.season_names = {
+            str(s["season_number"]): name
+            for s in data.get("seasons") or []
+            if s.get("season_number")
+            and (name := _SEASON_NUMBER.sub("", (s.get("name") or "").strip(), count=1))
+        }
         details.ended = data.get("status") in ("Ended", "Canceled")
         details.series_status = {
             "Ended": SERIES_ENDED,

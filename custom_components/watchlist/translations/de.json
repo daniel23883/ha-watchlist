@@ -66,6 +66,7 @@
       "options": {
         "watchlist": "Merkliste",
         "watching": "Schaue ich gerade",
+        "paused": "Nicht zu Ende gesehen",
         "watched": "Gesehen"
       }
     },
@@ -186,6 +187,42 @@
         "date": {
           "name": "Datum",
           "description": "Zum Beispiel 2026-12-28."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wessen Listen gemeint sind. Ohne Angabe die eigenen; in Automationen nötig, sobald mehrere Personen das Sofaschaf nutzen."
+        }
+      }
+    },
+    "set_notes": {
+      "name": "Notizen schreiben",
+      "description": "Setzt die Notiz eines Titels bei einer Person. Eine vorhandene Notiz wird ersetzt, ein leerer Text löscht sie.",
+      "fields": {
+        "title": {
+          "name": "Titel",
+          "description": "Name (auch ein Teil davon) oder ID des Titels."
+        },
+        "notes": {
+          "name": "Notizen",
+          "description": "Der neue Text."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wessen Listen gemeint sind. Ohne Angabe die eigenen; in Automationen nötig, sobald mehrere Personen das Sofaschaf nutzen."
+        }
+      }
+    },
+    "get_titles": {
+      "name": "Titel auslesen",
+      "description": "Gibt alle Titel einer Person mit Liste, Fortschritt, Sternen, Datum und Notiz zurück. Ändert nichts.",
+      "fields": {
+        "status": {
+          "name": "Liste",
+          "description": "Nur diese Liste."
+        },
+        "media_type": {
+          "name": "Art",
+          "description": "Nur Serien oder nur Filme."
         },
         "person": {
           "name": "Person",

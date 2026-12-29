@@ -12,7 +12,7 @@ add_title:
           max: 100000000
           mode: box
     media_type:
-      selector:
+      selector: &media_type
         select:
           translation_key: media_type
           options:
@@ -26,6 +26,7 @@ add_title:
           options:
             - watchlist
             - watching
+            - paused
             - watched
     person: &person
       selector:
@@ -92,4 +93,22 @@ set_watched_date:
       example: "2026-12-28"
       selector:
         date:
+    person: *person
+
+set_notes:
+  fields:
+    title: *title
+    notes:
+      required: true
+      selector:
+        text:
+          multiline: true
+    person: *person
+
+get_titles:
+  fields:
+    status:
+      selector: *status
+    media_type:
+      selector: *media_type
     person: *person

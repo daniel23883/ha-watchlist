@@ -81,7 +81,7 @@ async def test_series_moves_through_lists(hass, entry):
 
     # Wieder zurückgesetzt: nicht mehr gesehen, kein Datum
     title = await call(hass, "set_progress", title="Dark", season=0, episode=0)
-    assert (title["status"], title["season"], title["watched"]) == ("watching", None, None)
+    assert (title["status"], title["season"], title["watched"]) == ("paused", None, None)
 
 
 async def test_running_season_stays_in_watching(hass, tmdb, entry, freezer):
@@ -341,6 +341,13 @@ async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_clien
     title = (await send("add", **show, status="watched", rating=4))["result"]["title"]
     assert (title["status"], title["watched"], title["rating"]) == ("watched", None, 4)
     assert title["episode"] == 2
+    await send("delete", title_id=title["id"])
+    # Als gesehen, aber nur bis zu einer früheren Folge
+    part = {"season": 1, "episode": 2, "rating": 3, "notes": "Pause"}
+    msg = await send("add", **show, status="watched", watched="2020-05-04", **part)
+    title = msg["result"]["title"]
+    assert (title["status"], title["episode"], title["watched"]) == ("paused", 2, None)
+    assert (title["rating"], title["notes"]) == (3, "Pause")
     film = {"tmdb_id": 200, "media_type": "movie"}
     title = (await send("add", **film, status="watched", watched="2020-05-04"))["result"]["title"]
     assert (title["watched"], title["rating"]) == ("2020-05-04", None)
@@ -416,29 +423,120 @@ async def test_recent_and_unfinished(hass, tmdb, entry, freezer):
     assert blocks() == [[], []]
 
 
-async def test_watched_series_with_missing_season(hass, entry, freezer):
-    """Unter „Gesehen“ zurückgestellt: bleibt dort und erinnert an den Rest."""
+async def test_unfinished_series_get_their_own_list(hass, entry, freezer):
+    """Unter „Gesehen“ zurückgestellt: wandert nach „Nicht zu Ende gesehen“."""
     library = entry.runtime_data
     freezer.move_to("2026-05-01 12:00:00")
     title = await add_series(hass, "watched")
     user = title["user_id"]
     title = await call(hass, "set_progress", title="Dark", season=1, episode=2)
-    assert (title["status"], title["hint"], title["watched"]) == ("watched", "incomplete", None)
+    assert (title["status"], title["hint"], title["watched"]) == ("paused", "incomplete", None)
     assert (library.recent(user), [t.title for t in library.unfinished(user)]) == ([], ["Dark"])
     # Auch eine Korrektur nach vorn ist noch kein Weiterschauen
     title = await call(hass, "set_progress", title="Dark", season=1, episode=3)
-    assert (title["status"], title["remaining"]) == ("watched", [0, 1])
+    assert (title["status"], title["remaining"]) == ("paused", [0, 1])
 
     title = await call(hass, "next_episode", title="Dark")
-    assert (title["status"], title["incomplete"]) == ("watching", False)
+    assert title["status"] == "watching"
+    # Von Hand umgezogen bleibt der Fortschritt stehen, ohne „Gesehen am“
+    title = await call(hass, "set_status", title="Dark", status="paused")
+    assert (title["status"], title["season"], title["episode"]) == ("paused", 2, 1)
     title = await call(hass, "next_episode", title="Dark")
     assert (title["status"], title["hint"], title["watched"]) == ("watched", None, "2026-05-01")
 
-    # Ein Datum von früher bleibt, auch wenn heute noch eines dazukam
+    # Frühere Daten bleiben gespeichert, ein versehentliches von heute nicht
     freezer.move_to("2026-06-01 12:00:00")
     library.watch_again(library.find(user, "Dark"))
     title = await call(hass, "set_progress", title="Dark", season=1, episode=3)
-    assert (title["watched"], title["earlier"]) == ("2026-05-01", [])
+    assert (title["status"], title["watched"], title["earlier"]) == ("paused", None, ["2026-05-01"])
+
+    await call(hass, "add_title", tmdb_id=200, media_type="movie")
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "set_status", title="Das Boot", status="paused")
+
+
+async def test_continuing_a_new_season_by_hand(hass, tmdb, entry, freezer):
+    await add_series(hass, "watched")
+    seasons = [*series()["seasons"], {"season_number": 3, "episode_count": 4}]
+    answer(tmdb, seasons=seasons, last_episode_to_air={"season_number": 3, "episode_number": 4})
+    await pass_time(hass, freezer, timedelta(days=8))
+    assert entry.runtime_data.titles[0].hint == "new_season"
+    title = await call(hass, "set_progress", title="Dark", season=3, episode=1)
+    assert title["status"] == "watching"
+
+
+async def test_update_from_0_5_0(hass, tmdb, hass_storage):
+    """Zurückgestellte Serien ziehen um, Staffelnamen werden nachgeladen."""
+    base = {
+        **{"user_id": "u", "media_type": "tv", "status": "watched", "series_status": "ended"},
+        **{"seasons": [[1, 3], [2, 2]], "last_aired": [2, 2], "providers": [], "ended": True},
+        "refreshed": dt_util.utcnow().isoformat(),
+    }
+    part = {"season": 1, "episode": 3, "incomplete": True, "watched": "2020-01-01", "rating": 5}
+    titles = [
+        {**base, "id": "a", "tmdb_id": 100, "title": "Dark", **part},
+        {**base, "id": "b", "tmdb_id": 101, "title": "Fertig", "season": 2, "episode": 2},
+    ]
+    hass_storage["watchlist"] = {"version": 2, "data": {"titles": titles}}
+    names = ("Extras", "Staffel 1", "Zeit")
+    seasons = [{**s, "name": n} for s, n in zip(series()["seasons"], names, strict=True)]
+    tmdb.clear_requests()
+    tmdb.get(f"{TMDB_API_URL}/tv/100", json=series(seasons=seasons))
+    tmdb.get(f"{TMDB_API_URL}/tv/101", status=404)
+    mock_seasons(tmdb)
+    entry = MockConfigEntry(domain=DOMAIN, data={"api_key": API_KEY})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    library = entry.runtime_data
+    dark, done = library.titles
+    assert (dark.status, dark.position, dark.rating) == ("paused", (1, 3), 5)
+    assert (dark.watched, dark.earlier) == (None, ["2020-01-01"])
+    assert done.status == "watched"
+    assert (dark.season_names, done.season_names) == ({"2": "Zeit"}, {})
+    assert library.due_for_refresh(dt_util.utcnow()) == []
+
+
+async def test_notes_and_reading_titles(hass, entry, people):
+    me, anna, _ = people
+    await add_series(hass, "watched")
+    await call(hass, "set_watched_date", title="Dark", date="")
+    await call(hass, "add_title", tmdb_id=200, media_type="movie")
+    library = entry.runtime_data
+    library.set_companions(library.titles[0], [anna])
+    assert (await call(hass, "set_notes", title="Dark", notes="Bis\nzum Ende"))["notes"] == "Bis\nzum Ende"
+    assert library.get_tmdb(anna, "tv", 100).notes == ""
+
+    async def read(**data):
+        result = await hass.services.async_call(
+            DOMAIN,
+            "get_titles",
+            data,
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=me),
+        )
+        return result["titles"]
+
+    before = library._data_to_save()
+    dark, boat = await read()
+    assert dark == {
+        **{"id": library.titles[0].id, "tmdb_id": 100, "media_type": "tv", "title": "Dark"},
+        **{"year": 2017, "status": "watched", "season": 2, "episode": 2, "rating": None},
+        **{"watched": None, "notes": "Bis\nzum Ende"},
+    }
+    assert await read(status="watchlist") == await read(media_type="movie") == [boat]
+    assert await read(status="paused") == []
+    assert library._data_to_save() == before
+    assert (await call(hass, "set_notes", title="Dark", notes=""))["notes"] == ""
+
+
+async def test_season_names(hass, tmdb, entry):
+    names = ["Staffel 1", "Staffel 2: Delicate", "Season 3", "Asylum", "", "Staffellauf"]
+    seasons = [{"season_number": i, "episode_count": 1, "name": n} for i, n in enumerate(names, 1)]
+    answer(tmdb, seasons=seasons)
+    details = await entry.runtime_data.client.async_details("tv", 100)
+    assert details.season_names == {"2": "Delicate", "4": "Asylum", "6": "Staffellauf"}
 
 
 async def test_undo_next_episode(hass, entry, freezer, people, hass_ws_client):
@@ -486,10 +584,23 @@ async def test_companions_of_series_with_missing_season(hass, entry, people):
     library.set_companions(mine, [anna])
     hers = library.get_tmdb(anna, "tv", 100)
     library.set_progress(mine, 1, 3)  # gilt nur für mich
-    assert (hers.position, hers.status, hers.incomplete) == ((2, 2), "watched", False)
+    assert (hers.position, hers.status) == ((2, 2), "watched")
     library.set_companions(mine, [ben])
     his = library.get_tmdb(ben, "tv", 100)
-    assert (his.position, his.status, his.hint) == ((1, 3), "watched", "incomplete")
+    assert (his.position, his.status, his.hint) == ((1, 3), "paused", "incomplete")
+
+    # Die Wahl der Liste gilt nur für einen selbst, Weiterschauen für alle
+    library.set_status(his, "watching")
+    assert (mine.status, his.status) == ("paused", "watching")
+    library.set_status(his, "watchlist")
+    assert (mine.status, his.status) == ("paused", "watchlist")
+    library.set_status(his, "paused")
+    library.advance(his)
+    assert (mine.status, mine.position, his.status) == ("watching", (2, 1), "watching")
+    library.set_status(mine, "paused")
+    assert (mine.status, his.status) == ("paused", "watching")
+    library.advance(his)
+    assert (mine.status, his.status) == ("watched", "watched")
 
 
 @pytest.mark.parametrize(
