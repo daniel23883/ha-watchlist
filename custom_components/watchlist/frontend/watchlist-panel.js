@@ -18,6 +18,7 @@ const FILTERS = [
   { key: "genre", all: "Alle Genres", many: "Genres", of: (t) => t.genres },
   { key: "provider", all: "Alle Anbieter", many: "Anbieter", of: (t) => (t.providers || []).map((p) => p.name) },
   { key: "person", all: "Zusammen mit", many: "Personen", of: (t) => t.companions },
+  { key: "tag", all: "Alle Tags", many: "Tags", of: (t) => t.tags },
 ];
 const SORTS = [
   { key: "default", label: "Standard" },
@@ -824,6 +825,58 @@ class WatchlistPanel extends HTMLElement {
     if (focused) el.querySelector(`[data-person="${CSS.escape(focused)}"]`)?.focus();
   }
 
+  _tagsField() {
+    return `<div class="field"><div class="lbl">Tags</div><div class="chips" id="tags"></div>
+      <div class="row" id="tag-new" style="margin-top:8px"><input type="text" id="tag-name" maxlength="40" placeholder="Neuer Tag" aria-label="Neuer Tag" autocomplete="off">
+        <button class="flat" id="tag-add">Hinzufügen</button><button class="flat" id="tag-edit"></button></div></div>`;
+  }
+
+  // Zum Vergeben antippen. „Bearbeiten“ macht aus den Tags Felder zum Umbenennen und Löschen.
+  _renderTags(t) {
+    const el = this._$("#tags");
+    const editing = !!this._dialog.editTags;
+    const focused = this.shadowRoot.activeElement?.dataset?.key;
+    const all = this._data.tags;
+    el.innerHTML = all.map((tag) => {
+      const on = t.tags.includes(tag);
+      return editing
+        ? `<div class="row" style="width:100%"><input type="text" data-rename="${esc(tag)}" data-key="rename-${esc(tag)}" value="${esc(tag)}" maxlength="40" aria-label="${esc(tag)} umbenennen"><button class="danger" data-untag="${esc(tag)}" data-key="untag-${esc(tag)}" aria-label="${esc(tag)} löschen">Löschen</button></div>`
+        : `<button class="chip ${on ? "active" : ""}" data-tag="${esc(tag)}" data-key="tag-${esc(tag)}" aria-pressed="${on}">${on ? "✓ " : ""}${esc(tag)}</button>`;
+    }).join("");
+    const edit = this._$("#tag-edit");
+    edit.textContent = editing ? "Fertig bearbeitet" : "Bearbeiten";
+    edit.hidden = !editing && !all.length;
+    this._$("#tag-name").hidden = this._$("#tag-add").hidden = editing;
+    el.querySelectorAll("[data-tag]").forEach((b) => b.addEventListener("click", () =>
+      this._change("update", t.id, { [t.tags.includes(b.dataset.tag) ? "remove_tag" : "add_tag"]: b.dataset.tag })));
+    el.querySelectorAll("[data-rename]").forEach((input) => {
+      input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") input.blur(); });
+      input.addEventListener("change", () => {
+        const name = input.value.trim();
+        if (name && name !== input.dataset.rename) this._changeTag("rename_tag", { tag: input.dataset.rename, name });
+        else input.value = input.dataset.rename;
+      });
+    });
+    el.querySelectorAll("[data-untag]").forEach((b) => b.addEventListener("click", () => {
+      const tag = b.dataset.untag;
+      const used = this._data.titles.filter((o) => o.tags.includes(tag)).length;
+      if (used && !confirm(`Tag „${tag}“ löschen? Er verschwindet bei ${plural(used, "Titel", "Titeln")}. Die Titel selbst bleiben erhalten.`)) return;
+      this._changeTag("delete_tag", { tag });
+    }));
+    if (focused) el.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+  }
+
+  async _changeTag(type, data) {
+    this._$("#err").textContent = "";
+    try {
+      await this._ws(type, data);
+    } catch (err) {
+      const el = this._$("#err");
+      if (el) el.textContent = err.message || String(err);
+      this._refreshDetail();
+    }
+  }
+
   _notesField(notes = "") {
     return `<div class="field"><label for="notes">Notizen</label><textarea id="notes" maxlength="10000">${esc(notes)}</textarea></div>`;
   }
@@ -885,6 +938,7 @@ class WatchlistPanel extends HTMLElement {
       ${this._listField(t.media_type)}
       ${this._peopleField()}
       ${this._ratingField()}
+      ${this._tagsField()}
       ${this._notesField(t.notes)}
       ${this._dateField()}`;
     const dlg = this._showDialog({ type: "detail", id }, t.title, `
@@ -901,6 +955,17 @@ class WatchlistPanel extends HTMLElement {
       this._change("update", id, watched && watched !== today() ? { watched_again: true } : { watched: today() });
     });
     dlg.querySelector("#notes").addEventListener("blur", () => this._saveNotes());
+    const tagName = dlg.querySelector("#tag-name");
+    const addTag = async () => {
+      const name = tagName.value.trim();
+      if (name && await this._change("update", id, { add_tag: name })) tagName.value = "";
+    };
+    tagName.addEventListener("keydown", (ev) => { if (ev.key === "Enter") addTag(); });
+    dlg.querySelector("#tag-add").addEventListener("click", addTag);
+    dlg.querySelector("#tag-edit").addEventListener("click", () => {
+      this._dialog.editTags = !this._dialog.editTags;
+      this._renderTags(this._title(id));
+    });
     dlg.querySelector("#done").addEventListener("click", () => this._closeDialog());
     dlg.querySelector("#delete").addEventListener("click", async () => {
       if (!confirm(`„${t.title}“ wirklich löschen? Bewertung, Fortschritt und Notizen gehen verloren.`)) return;
@@ -936,6 +1001,7 @@ class WatchlistPanel extends HTMLElement {
 
     const focusId = this.shadowRoot.activeElement?.id;
     this._renderStars(t.rating, (rating) => this._change("update", t.id, { rating }));
+    this._renderTags(t);
     if (t.media_type === "tv") this._renderProgress(t, t.season || 0, focusId);
   }
 

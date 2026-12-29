@@ -12,7 +12,7 @@ Es ist das Geschwisterchen vom [Bücherschaf](https://github.com/daniel23883/ha-
 ## Funktionen
 
 - **Vier Listen:** „Schaue ich gerade“, „Nicht zu Ende gesehen“, „Merkliste“ und „Gesehen“.
-- **Filtern und sortieren:** nach Serien oder Filmen, Genres, Streaming-Anbietern und Personen, mit denen
+- **Filtern und sortieren:** nach Serien oder Filmen, Genres, Streaming-Anbietern, Tags und Personen, mit denen
   du schaust. Je Filter gehen mehrere zugleich. Sortiert wird auf Wunsch von A bis Z, nach Sternen oder
   zuletzt hinzugefügt.
 - **Eigene Listen für jede Person**, passend zur Anmeldung in Home Assistant.
@@ -22,6 +22,7 @@ Es ist das Geschwisterchen vom [Bücherschaf](https://github.com/daniel23883/ha-
 - **Fortschritt bei Serien:** zuletzt gesehene Staffel und Folge, mit einem Tipp eine Folge weiter,
   dazu Staffelnamen, Folgentitel, das Datum der nächsten Folge und ob die Serie läuft, beendet oder abgesetzt ist.
 - **Bewertung** mit 1 bis 5 Sternen für die ganze Serie oder den Film, dazu Notizen und, wenn du magst, das Datum.
+- **Eigene Tags** wie „Top-Serie“: im Titel vergeben, neue eintippen, umbenennen oder löschen. Jede Person hat eigene.
 - **Suche in deinen Listen:** ein paar Buchstaben zeigen, ob und wo ein Titel schon eingetragen ist.
 - **Suche** bei TMDB über Serien und Filme zusammen. Ein Tipp auf einen Treffer öffnet den Dialog,
   in dem du Liste, Folge, Bewertung, Datum und Notizen einträgst.
@@ -75,7 +76,7 @@ Im Dialog eines Titels legst du unter **Zusammen mit** fest, wer mitschaut. Dort
 mit eigener Anmeldung, die sich schon einmal angemeldet haben.
 
 - Jede eingetragene Folge, „Gesehen“ und das Datum gelten bei allen Mitschauenden, egal wer tippt.
-- Sterne und Notizen bleiben persönlich, ebenso die Merkliste, „Nicht zu Ende gesehen“ und ein
+- Sterne, Notizen und Tags bleiben persönlich, ebenso die Merkliste, „Nicht zu Ende gesehen“ und ein
   zurückgestellter Fortschritt. Schaut einer weiter, steht die Serie wieder bei allen unter
   „Schaue ich gerade“.
 - Fehlt der Titel bei jemandem, kommt er dort dazu. Wer schon weiter ist, wird nicht zurückgesetzt.
@@ -104,6 +105,7 @@ alle Benutzer von Home Assistant sichtbar.
 | `watchlist.rate` | 1 bis 5 Sterne vergeben, 0 entfernt die Bewertung |
 | `watchlist.set_watched_date` | „Gesehen am“ eintragen |
 | `watchlist.set_notes` | Notizen schreiben, ein leerer Text löscht sie |
+| `watchlist.change_tags` | Tags vergeben (`add`) und entfernen (`remove`), neue werden angelegt |
 | `watchlist.get_titles` | Alle Titel einer Person auslesen, auf Wunsch nur eine Liste oder Art |
 
 Alle Aktionen haben das Feld `person`. Ohne Angabe gelten sie für den, der sie ausführt. Automationen

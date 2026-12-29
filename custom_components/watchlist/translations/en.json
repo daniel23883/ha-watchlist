@@ -212,9 +212,31 @@
         }
       }
     },
+    "change_tags": {
+      "name": "Change tags",
+      "description": "Adds tags to a title and removes others. New tags are created. Each person has their own tags.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "Name (or part of it) or ID of the title."
+        },
+        "add": {
+          "name": "Add",
+          "description": "Tags to set, one or more."
+        },
+        "remove": {
+          "name": "Remove",
+          "description": "Tags to take off this title."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Whose lists to use. Defaults to your own; required in automations once several people use Sofaschaf."
+        }
+      }
+    },
     "get_titles": {
       "name": "Get titles",
-      "description": "Returns all titles of a person with list, progress, stars, date and notes. Changes nothing.",
+      "description": "Returns all titles of a person with list, progress, stars, date, notes and tags. Changes nothing.",
       "fields": {
         "status": {
           "name": "List",
@@ -285,6 +307,12 @@
     },
     "person_unknown": {
       "message": "This person cannot watch along."
+    },
+    "tag_invalid": {
+      "message": "A tag needs a name with at most {length} characters."
+    },
+    "tag_unknown": {
+      "message": "There is no tag \"{tag}\"."
     }
   }
 }

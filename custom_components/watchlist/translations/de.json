@@ -212,9 +212,31 @@
         }
       }
     },
+    "change_tags": {
+      "name": "Tags ändern",
+      "description": "Vergibt Tags für einen Titel und entfernt andere. Neue Tags werden angelegt. Jede Person hat eigene Tags.",
+      "fields": {
+        "title": {
+          "name": "Titel",
+          "description": "Name (auch ein Teil davon) oder ID des Titels."
+        },
+        "add": {
+          "name": "Vergeben",
+          "description": "Ein oder mehrere Tags für den Titel."
+        },
+        "remove": {
+          "name": "Entfernen",
+          "description": "Tags, die der Titel verlieren soll."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wessen Listen gemeint sind. Ohne Angabe die eigenen; in Automationen nötig, sobald mehrere Personen das Sofaschaf nutzen."
+        }
+      }
+    },
     "get_titles": {
       "name": "Titel auslesen",
-      "description": "Gibt alle Titel einer Person mit Liste, Fortschritt, Sternen, Datum und Notiz zurück. Ändert nichts.",
+      "description": "Gibt alle Titel einer Person mit Liste, Fortschritt, Sternen, Datum, Notiz und Tags zurück. Ändert nichts.",
       "fields": {
         "status": {
           "name": "Liste",
@@ -285,6 +307,12 @@
     },
     "person_unknown": {
       "message": "Diese Person kann nicht mitschauen."
+    },
+    "tag_invalid": {
+      "message": "Ein Tag braucht einen Namen mit höchstens {length} Zeichen."
+    },
+    "tag_unknown": {
+      "message": "Den Tag „{tag}“ gibt es nicht."
     }
   }
 }

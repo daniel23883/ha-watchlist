@@ -311,7 +311,7 @@ async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_clien
     results = (await send("search", query="das boot"))["result"]["results"]
     assert [r["media_type"] for r in results] == ["movie", "tv", "tv"]
     title = (await send("add", tmdb_id=100, media_type="tv", status="watching"))["result"]["title"]
-    assert events[0] == {"titles": [], "recent": [], "unfinished": [], "people": []}
+    assert events[0] == {"titles": [], "recent": [], "unfinished": [], "people": [], "tags": ["Nochmal schauen", "Top-Serie"]}
     # Noch keine Folge gesehen: in keinem der beiden Blöcke
     assert (events[-1]["recent"], events[-1]["unfinished"]) == ([], [])
     msg = await send("update", title_id=title["id"], season=2, episode=1, rating=5, notes="Toll")
@@ -523,7 +523,7 @@ async def test_notes_and_reading_titles(hass, entry, people):
     assert dark == {
         **{"id": library.titles[0].id, "tmdb_id": 100, "media_type": "tv", "title": "Dark"},
         **{"year": 2017, "status": "watched", "season": 2, "episode": 2, "rating": None},
-        **{"watched": None, "notes": "Bis\nzum Ende"},
+        **{"watched": None, "notes": "Bis\nzum Ende", "tags": []},
     }
     assert await read(status="watchlist") == await read(media_type="movie") == [boat]
     assert await read(status="paused") == []
@@ -797,3 +797,55 @@ async def test_config_flow(hass, aioclient_mock):
     assert entry.data["api_key"] == "eyJtoken"
     assert aioclient_mock.mock_calls[-1][3]["Authorization"] == "Bearer eyJtoken"
     await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_tags(hass, entry, people, hass_ws_client):
+    client = await hass_ws_client(hass)
+    me, anna, _ = people
+    library = entry.runtime_data
+    await add_series(hass)
+    await call(hass, "add_title", tmdb_id=200, media_type="movie")
+    dark, boat = library.titles
+    library.set_companions(dark, [anna])
+    assert library.tags_of(me) == ["Nochmal schauen", "Top-Serie"]
+
+    # Schreibweise des vorhandenen Tags gilt, neue werden angelegt
+    title = await call(hass, "change_tags", title="Dark", add=[" top-serie", "Zeitreise", "zeitreise"])
+    assert title["tags"] == ["Top-Serie", "Zeitreise"]
+    await call(hass, "change_tags", title=boat.id, add="Top-Serie")
+    assert library.tags_of(me) == ["Nochmal schauen", "Top-Serie", "Zeitreise"]
+    assert library.get_tmdb(anna, "tv", 100).tags == []
+    assert library.tags_of(anna) == ["Nochmal schauen", "Top-Serie"]
+    title = await call(hass, "change_tags", title="Dark", add="Krimi", remove=["ZEITREISE", "Gibt es nicht"])
+    assert title["tags"] == ["Krimi", "Top-Serie"]
+    for bad in (" ", "x" * 41):
+        with pytest.raises(ServiceValidationError):
+            await call(hass, "change_tags", title="Dark", add=bad)
+
+    async def send(command, **data):
+        await client.send_json_auto_id({"type": f"watchlist/{command}", **data})
+        return await client.receive_json()
+
+    result = await send("update", title_id=dark.id, add_tag="Familie")
+    assert result["result"]["title"]["tags"] == ["Familie", "Krimi", "Top-Serie"]
+    result = await send("update", title_id=dark.id, remove_tag="Familie")
+    assert result["result"]["title"]["tags"] == ["Krimi", "Top-Serie"]
+
+    # Umbenennen gilt überall, ein vorhandener Name führt beide zusammen
+    assert (await send("rename_tag", tag="Top-Serie", name="top-serie"))["success"]
+    assert (dark.tags, boat.tags) == (["Krimi", "top-serie"], ["top-serie"])
+    assert (await send("rename_tag", tag="Krimi", name="Top-Serie"))["success"]
+    assert dark.tags == ["top-serie"]
+    assert library.tags_of(me) == ["Familie", "Nochmal schauen", "top-serie", "Zeitreise"]
+    assert (await send("rename_tag", tag="Weg", name="Da"))["error"]["code"] == "tag_unknown"
+
+    for tag in library.tags_of(me):
+        assert (await send("delete_tag", tag=tag))["success"]
+    assert (dark.tags, boat.tags, library.tags_of(me)) == ([], [], [])
+    assert library.tags_of(anna) == ["Nochmal schauen", "Top-Serie"]
+
+    # Auch die gelöschten Vorschläge bleiben nach einem Neustart weg
+    library.change_tags(dark, add=["Neu"])
+    await library.async_flush()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.runtime_data.tags_of(me) == entry.runtime_data.get_tmdb(me, "tv", 100).tags == ["Neu"]

@@ -28,12 +28,14 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     APP_NAME,
+    ATTR_ADD,
     ATTR_DATE,
     ATTR_EPISODE,
     ATTR_MEDIA_TYPE,
     ATTR_NOTES,
     ATTR_PERSON,
     ATTR_RATING,
+    ATTR_REMOVE,
     ATTR_SEASON,
     ATTR_STATUS,
     ATTR_TITLE,
@@ -43,6 +45,7 @@ from .const import (
     REFRESH_CHECK_INTERVAL,
     REFRESH_PAUSE,
     SERVICE_ADD_TITLE,
+    SERVICE_CHANGE_TAGS,
     SERVICE_GET_TITLES,
     SERVICE_NEXT_EPISODE,
     SERVICE_RATE,
@@ -204,6 +207,24 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                     **_TITLE,
                     vol.Required(ATTR_NOTES): vol.All(cv.string, vol.Length(max=10000)),
                 }
+            ),
+        ),
+        (
+            SERVICE_CHANGE_TAGS,
+            on_title(
+                lambda lib, title, data: lib.change_tags(
+                    title, data.get(ATTR_ADD, ()), data.get(ATTR_REMOVE, ())
+                )
+            ),
+            vol.All(
+                vol.Schema(
+                    {
+                        **_TITLE,
+                        vol.Optional(ATTR_ADD): vol.All(cv.ensure_list, [cv.string]),
+                        vol.Optional(ATTR_REMOVE): vol.All(cv.ensure_list, [cv.string]),
+                    }
+                ),
+                cv.has_at_least_one_key(ATTR_ADD, ATTR_REMOVE),
             ),
         ),
     ):

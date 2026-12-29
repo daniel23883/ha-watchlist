@@ -35,6 +35,8 @@ ATTR_EPISODE: Final = "episode"
 ATTR_RATING: Final = "rating"
 ATTR_NOTES: Final = "notes"
 ATTR_DATE: Final = "date"
+ATTR_ADD: Final = "add"
+ATTR_REMOVE: Final = "remove"
 ATTR_PERSON: Final = "person"
 
 SERVICE_ADD_TITLE: Final = "add_title"
@@ -44,7 +46,12 @@ SERVICE_NEXT_EPISODE: Final = "next_episode"
 SERVICE_RATE: Final = "rate"
 SERVICE_SET_WATCHED_DATE: Final = "set_watched_date"
 SERVICE_SET_NOTES: Final = "set_notes"
+SERVICE_CHANGE_TAGS: Final = "change_tags"
 SERVICE_GET_TITLES: Final = "get_titles"
+
+# Tags, die jede Person zum Start vorfindet
+DEFAULT_TAGS: Final = ("Nochmal schauen", "Top-Serie")
+MAX_TAG_LENGTH: Final = 40
 
 SIGNAL_UPDATED: Final = f"{DOMAIN}_updated"
 SIGNAL_NEW_USER: Final = f"{DOMAIN}_new_user"

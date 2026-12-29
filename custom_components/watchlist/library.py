@@ -18,7 +18,9 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    DEFAULT_TAGS,
     DOMAIN,
+    MAX_TAG_LENGTH,
     REFRESH_ENDED,
     REFRESH_RUNNING,
     SERIES_ENDED,
@@ -69,6 +71,13 @@ def _today() -> str:
     return dt_util.now().date().isoformat()
 
 
+def _tag_name(value: str) -> str:
+    name = " ".join(value.split())
+    if not name or len(name) > MAX_TAG_LENGTH:
+        raise _error("tag_invalid", length=str(MAX_TAG_LENGTH))
+    return name
+
+
 def _watched_date(value: str) -> str | None:
     """„Gesehen am“ prüfen, ein leerer Text heißt ohne Datum."""
     if not value:
@@ -96,6 +105,7 @@ class Title(Details):
     earlier: list[str] = field(default_factory=list)  # frühere „Gesehen am“-Daten
     companions: list[str] = field(default_factory=list)  # Benutzer, die mitschauen
     notes: str = ""
+    tags: list[str] = field(default_factory=list)
     added: str = field(default_factory=_now)
     status_changed: str = field(default_factory=_now)
     progress_changed: str | None = None
@@ -205,6 +215,8 @@ class WatchLibrary:
         self._titles: dict[str, Title] = {}
         # Benutzer mit eigenen Listen, auch wenn sie gerade leer sind
         self._users: list[str] = []
+        # Tags je Benutzer, auch die gerade nicht vergebenen
+        self._tags: dict[str, list[str]] = {}
         # Folgentitel: {TMDB-Kennung: {Staffel: [Titel]}}, Schlüssel als Text wegen JSON
         self._names: dict[str, dict[str, list[str]]] = {}
         self._stale_names: set[tuple[int, int]] = set()
@@ -234,6 +246,7 @@ class WatchLibrary:
         self._users = list(
             dict.fromkeys([*data.get("users", []), *(t.user_id for t in self._titles.values())])
         )
+        self._tags = data.get("tags", {})
         self._names = data.get("episode_names", {})
         self._load_names()
 
@@ -249,6 +262,7 @@ class WatchLibrary:
         return {
             "titles": [asdict(title) for title in self._titles.values()],
             "users": self._users,
+            "tags": self._tags,
             "episode_names": {k: v for k, v in self._names.items() if k in series},
         }
 
@@ -360,7 +374,7 @@ class WatchLibrary:
     def summary(self, title: Title) -> dict[str, Any]:
         """Die eigenen Angaben in Kürze, zum Auslesen aller Titel."""
         keys = ("id", "tmdb_id", "media_type", "title", "year", "status", "season", "episode")
-        return {key: getattr(title, key) for key in (*keys, "rating", "watched", "notes")}
+        return {key: getattr(title, key) for key in (*keys, "rating", "watched", "notes", "tags")}
 
     # Folgentitel -----------------------------------------------------
 
@@ -625,6 +639,61 @@ class WatchLibrary:
     def set_notes(self, title: Title, notes: str) -> None:
         """Notizen setzen."""
         title.notes = notes
+        self._changed()
+
+    # Tags ------------------------------------------------------------
+
+    def tags_of(self, user_id: str) -> list[str]:
+        """Alle Tags einer Person, alphabetisch."""
+        return sorted(self._tags.get(user_id, DEFAULT_TAGS), key=str.casefold)
+
+    def _known_tag(self, user_id: str, name: str) -> str | None:
+        """Vorhandener Tag in gespeicherter Schreibweise."""
+        wanted = _tag_name(name).casefold()
+        return next((t for t in self.tags_of(user_id) if t.casefold() == wanted), None)
+
+    @callback
+    def change_tags(
+        self, title: Title, add: Iterable[str] = (), remove: Iterable[str] = ()
+    ) -> None:
+        """Tags vergeben und entfernen, unbekannte werden dabei angelegt."""
+        user_id = title.user_id
+        added = list(dict.fromkeys(_tag_name(name) for name in add))
+        gone = {_tag_name(name).casefold() for name in remove}
+        tags = [t for t in title.tags if t.casefold() not in gone]
+        for name in added:
+            if (tag := self._known_tag(user_id, name)) is None:
+                tag = name
+                self._tags[user_id] = [*self.tags_of(user_id), tag]
+            if tag not in tags:
+                tags.append(tag)
+        title.tags = sorted(tags, key=str.casefold)
+        self._changed()
+
+    @callback
+    def rename_tag(self, user_id: str, name: str, new_name: str) -> None:
+        """Tag bei allen Titeln umbenennen. Gibt es den neuen Namen schon, werden beide eins."""
+        new_name = _tag_name(new_name)
+        if (old := self._known_tag(user_id, name)) is None:
+            raise _error("tag_unknown", tag=name)
+        existing = self._known_tag(user_id, new_name)
+        self._replace_tag(user_id, old, new_name if existing in (None, old) else existing)
+
+    @callback
+    def delete_tag(self, user_id: str, name: str) -> None:
+        """Tag löschen und von allen Titeln nehmen."""
+        if (tag := self._known_tag(user_id, name)) is None:
+            raise _error("tag_unknown", tag=name)
+        self._replace_tag(user_id, tag, None)
+
+    def _replace_tag(self, user_id: str, old: str, new: str | None) -> None:
+        def swap(tags: list[str]) -> list[str]:
+            swapped = (new if tag == old else tag for tag in tags)
+            return sorted({tag for tag in swapped if tag}, key=str.casefold)
+
+        self._tags[user_id] = swap(self.tags_of(user_id))
+        for title in self.titles_of(user_id):
+            title.tags = swap(title.tags)
         self._changed()
 
     @callback

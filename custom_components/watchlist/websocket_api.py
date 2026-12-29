@@ -38,6 +38,8 @@ def async_setup(hass: HomeAssistant) -> None:
         ws_next,
         ws_undo_next,
         ws_delete,
+        ws_rename_tag,
+        ws_delete_tag,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -85,6 +87,7 @@ def _snapshot(library: WatchLibrary, user_id: str, people: dict[str, str]) -> di
         "titles": [library.as_json(title) for title in library.titles_of(user_id)],
         "recent": [title.id for title in library.recent(user_id)],
         "unfinished": [title.id for title in library.unfinished(user_id)],
+        "tags": library.tags_of(user_id),
         "people": [{"id": key, "name": name} for key, name in people.items() if key != user_id],
     }
 
@@ -211,11 +214,13 @@ async def ws_add(hass, library, connection, msg) -> dict[str, Any]:
         vol.Optional("remove_earlier"): str,
         vol.Optional("companions"): [str],
         vol.Optional("notes"): vol.All(str, vol.Length(max=10000)),
+        vol.Optional("add_tag"): str,
+        vol.Optional("remove_tag"): str,
     }
 )
 @_command
 async def ws_update(hass, library, connection, msg) -> dict[str, Any]:
-    """Liste, Fortschritt, Bewertung, Datum oder Notizen ändern."""
+    """Liste, Fortschritt, Bewertung, Datum, Notizen oder Tags ändern."""
     title = library.find(connection.user.id, msg["title_id"])
     if "companions" in msg:
         await _check_companions(hass, library, msg["companions"])
@@ -234,6 +239,10 @@ async def ws_update(hass, library, connection, msg) -> dict[str, Any]:
         library.rate(title, msg["rating"] or None)
     if "notes" in msg:
         library.set_notes(title, msg["notes"])
+    if "add_tag" in msg:
+        library.change_tags(title, add=[msg["add_tag"]])
+    if "remove_tag" in msg:
+        library.change_tags(title, remove=[msg["remove_tag"]])
     return {"title": library.as_json(title)}
 
 
@@ -266,3 +275,25 @@ async def ws_undo_next(hass, library, connection, msg) -> dict[str, Any]:
 async def ws_delete(hass, library, connection, msg) -> None:
     """Einen Titel löschen."""
     library.remove(library.find(connection.user.id, msg["title_id"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/rename_tag",
+        vol.Required("tag"): str,
+        vol.Required("name"): str,
+    }
+)
+@_command
+async def ws_rename_tag(hass, library, connection, msg) -> None:
+    """Einen eigenen Tag umbenennen."""
+    library.rename_tag(connection.user.id, msg["tag"], msg["name"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/delete_tag", vol.Required("tag"): str}
+)
+@_command
+async def ws_delete_tag(hass, library, connection, msg) -> None:
+    """Einen eigenen Tag löschen."""
+    library.delete_tag(connection.user.id, msg["tag"])

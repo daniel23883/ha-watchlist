@@ -105,6 +105,18 @@ set_notes:
           multiline: true
     person: *person
 
+change_tags:
+  fields:
+    title: *title
+    add:
+      example: "Top-Serie"
+      selector: &tags
+        text:
+          multiple: true
+    remove:
+      selector: *tags
+    person: *person
+
 get_titles:
   fields:
     status:
