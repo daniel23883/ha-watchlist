@@ -11,9 +11,10 @@ Es ist das Geschwisterchen vom [Bücherschaf](https://github.com/daniel23883/ha-
 
 ## Funktionen
 
-- **Vier Listen:** „Schaue ich gerade“, „Nicht zu Ende gesehen“, „Merkliste“ und „Gesehen“.
+- **Vier Listen:** „Schaue ich gerade“, „Merkliste“, „Gesehen“ und „Abgebrochen“.
 - **Filtern und sortieren:** nach Serien oder Filmen, Genres, Streaming-Anbietern, Tags und Personen, mit denen
-  du schaust. Je Filter gehen mehrere zugleich. Sortiert wird auf Wunsch von A bis Z, nach Sternen oder
+  du schaust. Je Filter gehen mehrere zugleich. Große Anbieter
+  stehen oben, die übrigen findest du über das Suchfeld. Sortiert wird auf Wunsch von A bis Z, nach Sternen oder
   zuletzt hinzugefügt.
 - **Eigene Listen für jede Person**, passend zur Anmeldung in Home Assistant.
 - **Zusammen schauen:** Einer trägt ein, bei allen Mitschauenden stimmt der Stand.
@@ -47,16 +48,21 @@ Home Assistant neu starten.
 
 ## So wechseln Serien die Liste
 
-- Mit der ersten eingetragenen Folge kommt eine Serie zu „Schaue ich gerade“.
-- Nach der letzten erschienenen Folge kommt sie zu „Gesehen“. Erscheinen in der laufenden Staffel
-  noch Folgen, bleibt sie bis zum Staffelende unter „Schaue ich gerade“.
-- Gibt es später eine neue Staffel, bleibt die Serie unter „Gesehen“ und bekommt einen Hinweis.
-  Erst wenn du weiterschaust, wechselt sie zurück. Die Bewertung bleibt erhalten.
-- Machst du bei einer Serie Pause, wählst du die Liste „Nicht zu Ende gesehen“. Der Fortschritt bleibt
-  stehen. Stellst du unter „Gesehen“ den Fortschritt zurück, wandert die Serie von selbst dorthin.
-  Mit „Eine Folge weiter“ kommt sie zu „Schaue ich gerade“.
+Die Liste wählst du selbst. Von allein wechselt eine Serie nur in diesen Fällen:
 
-Die Liste lässt sich jederzeit auch von Hand ändern. „Eine Folge weiter“ kannst du direkt nach dem Tippen
+- Mit der ersten eingetragenen Folge kommt sie von der Merkliste zu „Schaue ich gerade“.
+- Mit „Eine Folge weiter“ kommt sie nach der letzten erschienenen Folge zu „Gesehen“. Erscheinen in der
+  laufenden Staffel noch Folgen, bleibt sie bis zum Staffelende unter „Schaue ich gerade“.
+- Tippst du unter „Gesehen“ oder „Abgebrochen“ auf „Eine Folge weiter“, schaust du sie wieder gerade.
+
+Wählst du „Gesehen“, springt der Fortschritt auf die letzte Folge. Stellst du danach eine frühere Folge
+ein, bleibt die Serie trotzdem unter „Gesehen“. Kommt später eine neue Staffel, bekommt sie dort einen Hinweis.
+
+Unter „Abgebrochen“ steht, was du bewusst nicht weiterschauen willst. Der Fortschritt bleibt stehen, und
+die Serie erscheint nicht mehr unter „Noch nicht zu Ende“. „Schaue ich gerade“ zeigt die zuletzt
+geschaute Serie zuerst.
+
+„Eine Folge weiter“ kannst du direkt nach dem Tippen
 rückgängig machen, das gilt dann auch bei den Mitschauenden.
 
 Unter „Zuletzt geschaut“ zählt bei Filmen und fertigen Serien „Gesehen am“, bei laufenden Serien der Tag,
@@ -76,9 +82,9 @@ Im Dialog eines Titels legst du unter **Zusammen mit** fest, wer mitschaut. Dort
 mit eigener Anmeldung, die sich schon einmal angemeldet haben.
 
 - Jede eingetragene Folge, „Gesehen“ und das Datum gelten bei allen Mitschauenden, egal wer tippt.
-- Sterne, Notizen und Tags bleiben persönlich, ebenso die Merkliste, „Nicht zu Ende gesehen“ und ein
-  zurückgestellter Fortschritt. Schaut einer weiter, steht die Serie wieder bei allen unter
-  „Schaue ich gerade“.
+- Sterne, Notizen und Tags bleiben persönlich, ebenso die Merkliste, „Abgebrochen“ und ein
+  zurückgestellter Fortschritt. Tippt einer auf „Eine Folge weiter“, steht die Serie wieder bei allen unter
+  „Schaue ich gerade“, außer bei denen, die sie abgebrochen haben.
 - Fehlt der Titel bei jemandem, kommt er dort dazu. Wer schon weiter ist, wird nicht zurückgesetzt.
 - Person abwählen, und ab dann laufen die Listen wieder getrennt.
 
@@ -98,7 +104,7 @@ alle Benutzer von Home Assistant sichtbar.
 
 | Aktion | Zweck |
 | --- | --- |
-| `watchlist.add_title` | Titel bei TMDB suchen und aufnehmen |
+| `watchlist.add_title` | Titel bei TMDB suchen und aufnehmen, auf Wunsch gleich „Zusammen mit“ (`companions`) |
 | `watchlist.set_status` | Titel auf eine andere Liste setzen |
 | `watchlist.set_progress` | Zuletzt gesehene Staffel und Folge eintragen |
 | `watchlist.next_episode` | Eine Folge weiter |
@@ -106,6 +112,7 @@ alle Benutzer von Home Assistant sichtbar.
 | `watchlist.set_watched_date` | „Gesehen am“ eintragen |
 | `watchlist.set_notes` | Notizen schreiben, ein leerer Text löscht sie |
 | `watchlist.change_tags` | Tags vergeben (`add`) und entfernen (`remove`), neue werden angelegt |
+| `watchlist.change_companions` | „Zusammen mit“ setzen: Personen hinzufügen (`add`) und entfernen (`remove`) |
 | `watchlist.get_titles` | Alle Titel einer Person auslesen, auf Wunsch nur eine Liste oder Art |
 
 Alle Aktionen haben das Feld `person`. Ohne Angabe gelten sie für den, der sie ausführt. Automationen

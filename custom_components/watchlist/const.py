@@ -13,9 +13,9 @@ STORAGE_VERSION: Final = 2
 
 STATUS_WATCHLIST: Final = "watchlist"  # Merkliste
 STATUS_WATCHING: Final = "watching"  # Schaue ich gerade (nur Serien)
-STATUS_PAUSED: Final = "paused"  # Nicht zu Ende gesehen (nur Serien)
 STATUS_WATCHED: Final = "watched"  # Gesehen
-STATUSES: Final = (STATUS_WATCHLIST, STATUS_WATCHING, STATUS_PAUSED, STATUS_WATCHED)
+STATUS_DROPPED: Final = "dropped"  # Abgebrochen
+STATUSES: Final = (STATUS_WATCHLIST, STATUS_WATCHING, STATUS_WATCHED, STATUS_DROPPED)
 
 TYPE_TV: Final = "tv"
 TYPE_MOVIE: Final = "movie"
@@ -38,6 +38,7 @@ ATTR_DATE: Final = "date"
 ATTR_ADD: Final = "add"
 ATTR_REMOVE: Final = "remove"
 ATTR_PERSON: Final = "person"
+ATTR_COMPANIONS: Final = "companions"
 
 SERVICE_ADD_TITLE: Final = "add_title"
 SERVICE_SET_STATUS: Final = "set_status"
@@ -47,6 +48,7 @@ SERVICE_RATE: Final = "rate"
 SERVICE_SET_WATCHED_DATE: Final = "set_watched_date"
 SERVICE_SET_NOTES: Final = "set_notes"
 SERVICE_CHANGE_TAGS: Final = "change_tags"
+SERVICE_CHANGE_COMPANIONS: Final = "change_companions"
 SERVICE_GET_TITLES: Final = "get_titles"
 
 # Tags, die jede Person zum Start vorfindet

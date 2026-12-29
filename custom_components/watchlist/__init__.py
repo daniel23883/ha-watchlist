@@ -29,6 +29,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     APP_NAME,
     ATTR_ADD,
+    ATTR_COMPANIONS,
     ATTR_DATE,
     ATTR_EPISODE,
     ATTR_MEDIA_TYPE,
@@ -45,6 +46,7 @@ from .const import (
     REFRESH_CHECK_INTERVAL,
     REFRESH_PAUSE,
     SERVICE_ADD_TITLE,
+    SERVICE_CHANGE_COMPANIONS,
     SERVICE_CHANGE_TAGS,
     SERVICE_GET_TITLES,
     SERVICE_NEXT_EPISODE,
@@ -57,7 +59,7 @@ from .const import (
     STATUSES,
 )
 from .library import Title, WatchLibrary, get_library
-from .people import async_resolve_user
+from .people import async_resolve_companions, async_resolve_user, user_of
 from .tmdb import TmdbAuthError, TmdbClient, TmdbError, TmdbNotFoundError
 from .websocket_api import async_setup as async_setup_websocket
 
@@ -75,6 +77,7 @@ type WatchlistConfigEntry = ConfigEntry[WatchLibrary]
 
 _PERSON = {vol.Optional(ATTR_PERSON): cv.entity_domain("person")}
 _TITLE = {vol.Required(ATTR_TITLE): cv.string, **_PERSON}
+_PERSONS = cv.entities_domain("person")
 _NUMBER = vol.All(vol.Coerce(int), vol.Range(min=0))
 
 ADD_TITLE_SCHEMA = vol.All(
@@ -84,6 +87,7 @@ ADD_TITLE_SCHEMA = vol.All(
             vol.Optional(ATTR_TMDB_ID): vol.All(vol.Coerce(int), vol.Range(min=1)),
             vol.Optional(ATTR_MEDIA_TYPE): vol.In(MEDIA_TYPES),
             vol.Optional(ATTR_STATUS, default=STATUS_WATCHLIST): vol.In(STATUSES),
+            vol.Optional(ATTR_COMPANIONS, default=list): _PERSONS,
             **_PERSON,
         }
     ),
@@ -102,6 +106,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def add_title(call: ServiceCall) -> ServiceResponse:
         library = get_library(hass)
         user_id = await async_resolve_user(hass, library, call.data.get(ATTR_PERSON), call.context)
+        companions = await async_resolve_companions(hass, library, call.data[ATTR_COMPANIONS])
         media_type = call.data.get(ATTR_MEDIA_TYPE)
         tmdb_id = call.data.get(ATTR_TMDB_ID)
         try:
@@ -126,7 +131,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 translation_key="tmdb_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
-        title = library.add(user_id, details, call.data[ATTR_STATUS])
+        title = library.add(user_id, details, call.data[ATTR_STATUS], companions=companions)
+        return {"title": library.as_json(title)}
+
+    async def change_companions(call: ServiceCall) -> ServiceResponse:
+        library = get_library(hass)
+        user_id = await async_resolve_user(hass, library, call.data.get(ATTR_PERSON), call.context)
+        added = await async_resolve_companions(hass, library, call.data.get(ATTR_ADD, ()))
+        gone = [user_of(hass, person) for person in call.data.get(ATTR_REMOVE, ())]
+        title = library.find(user_id, call.data[ATTR_TITLE])
+        library.set_companions(title, [u for u in (*title.companions, *added) if u not in gone])
         return {"title": library.as_json(title)}
 
     async def get_titles(call: ServiceCall) -> ServiceResponse:
@@ -222,6 +236,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                         **_TITLE,
                         vol.Optional(ATTR_ADD): vol.All(cv.ensure_list, [cv.string]),
                         vol.Optional(ATTR_REMOVE): vol.All(cv.ensure_list, [cv.string]),
+                    }
+                ),
+                cv.has_at_least_one_key(ATTR_ADD, ATTR_REMOVE),
+            ),
+        ),
+        (
+            SERVICE_CHANGE_COMPANIONS,
+            change_companions,
+            vol.All(
+                vol.Schema(
+                    {
+                        **_TITLE,
+                        vol.Optional(ATTR_ADD): _PERSONS,
+                        vol.Optional(ATTR_REMOVE): _PERSONS,
                     }
                 ),
                 cv.has_at_least_one_key(ATTR_ADD, ATTR_REMOVE),

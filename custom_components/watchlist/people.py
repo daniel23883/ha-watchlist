@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from homeassistant.auth.models import TOKEN_TYPE_NORMAL
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -52,6 +54,35 @@ async def async_get_people(hass: HomeAssistant, library: WatchLibrary) -> dict[s
     }
 
 
+async def async_check_companions(
+    hass: HomeAssistant, library: WatchLibrary, ids: Iterable[str]
+) -> None:
+    """Nur wer mitschauen kann, darf unter „Zusammen mit“ stehen."""
+    if (wanted := set(ids)) and not wanted <= set(await async_get_people(hass, library)):
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="person_unknown")
+
+
+def user_of(hass: HomeAssistant, person: str) -> str:
+    """Benutzer zu einer Person."""
+    state = hass.states.get(person)
+    if user_id := state and state.attributes.get("user_id"):
+        return user_id
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="person_without_login",
+        translation_placeholders={"person": person},
+    )
+
+
+async def async_resolve_companions(
+    hass: HomeAssistant, library: WatchLibrary, persons: Iterable[str]
+) -> list[str]:
+    """Benutzer zu Personen, die mitschauen sollen."""
+    ids = [user_of(hass, person) for person in persons]
+    await async_check_companions(hass, library, ids)
+    return ids
+
+
 async def async_resolve_user(
     hass: HomeAssistant, library: WatchLibrary, person: str | None, context: Context
 ) -> str:
@@ -61,14 +92,7 @@ async def async_resolve_user(
     Anmeldung, dann genügt es, wenn nur eine Person Listen hat.
     """
     if person:
-        state = hass.states.get(person)
-        if user_id := state and state.attributes.get("user_id"):
-            return user_id
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="person_without_login",
-            translation_placeholders={"person": person},
-        )
+        return user_of(hass, person)
     user = await hass.auth.async_get_user(context.user_id) if context.user_id else None
     if user and not user.system_generated:
         return user.id

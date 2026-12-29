@@ -2,9 +2,9 @@
 
 const LISTS = [
   { key: "watching", label: "Schaue ich gerade" },
-  { key: "paused", label: "Nicht zu Ende gesehen" },
   { key: "watchlist", label: "Merkliste" },
   { key: "watched", label: "Gesehen" },
+  { key: "dropped", label: "Abgebrochen" },
 ];
 const LIST_LABEL = Object.fromEntries(LISTS.map((l) => [l.key, l.label]));
 const TYPES = [
@@ -13,10 +13,19 @@ const TYPES = [
   { key: "movie", label: "Filme" },
 ];
 const TYPE_LABEL = { tv: "Serie", movie: "Film" };
+// Varianten desselben Anbieters zählen als einer: „Paramount Plus Apple TV channel“ ist Paramount+
+const providerName = (name) => name
+  .replace(/ (Amazon|Apple TV) channel\s*$/i, "")
+  .replace(/( Standard| Basic)? with Ads$/i, "")
+  .trim()
+  .replace(/ Plus$/i, "+");
+// Stehen in der Auswahl oben, in dieser Reihenfolge
+const BIG_PROVIDERS = ["Netflix", "Amazon Prime Video", "Disney+", "Apple TV", "Apple TV+", "HBO Max", "WOW", "Paramount+", "RTL+", "Joyn"];
+const providerRank = (name) => (BIG_PROVIDERS.indexOf(name) + 1) || BIG_PROVIDERS.length + 1;
 // Aufklappbare Filter: Es erscheint alles, was zu mindestens einer Auswahl je Filter passt.
 const FILTERS = [
   { key: "genre", all: "Alle Genres", many: "Genres", of: (t) => t.genres },
-  { key: "provider", all: "Alle Anbieter", many: "Anbieter", of: (t) => (t.providers || []).map((p) => p.name) },
+  { key: "provider", all: "Alle Anbieter", many: "Anbieter", of: (t) => (t.providers || []).map((p) => providerName(p.name)), search: "Anbieter suchen" },
   { key: "person", all: "Zusammen mit", many: "Personen", of: (t) => t.companions },
   { key: "tag", all: "Alle Tags", many: "Tags", of: (t) => t.tags },
 ];
@@ -33,7 +42,7 @@ const HINTS = {
 };
 const SERIES_STATUS = { planned: "Angekündigt", running: "Läuft", ended: "Beendet", canceled: "Abgesetzt" };
 const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
-const listsFor = (type) => LISTS.filter((l) => type === "tv" || !["watching", "paused"].includes(l.key));
+const listsFor = (type) => LISTS.filter((l) => type === "tv" || l.key !== "watching");
 const byTitle = (a, b) => a.title.localeCompare(b.title, "de", { sensitivity: "base", numeric: true });
 
 const esc = (value) =>
@@ -51,7 +60,6 @@ const remainingText = ({ remaining: [episodes, seasons] }) => `Noch ${[
   episodes ? plural(episodes, "Folge", "Folgen") : "",
   seasons ? plural(seasons, "Staffel", "Staffeln") : "",
 ].filter(Boolean).join(" und ")}`;
-const hintText = (t) => (t.hint === "incomplete" ? remainingText(t) : HINTS[t.hint]);
 const BLOCK_ROWS = 3;
 const SNACK_TIME = 8000;
 // Für die Suche: Groß- und Kleinschreibung, Akzente und Umlautpunkte spielen keine Rolle
@@ -138,6 +146,8 @@ const STYLE = `
   #lists > .hint { margin: 0 0 12px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
   .chip { background: transparent; color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 16px; padding: 5px 14px; font-size: 14px; }
+  .tools { display: inline-flex; }
+  .tool { display: inline-flex; padding: 6px; }
   .sort { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 14px; color: var(--secondary-text-color); }
   .sort select { width: auto; padding: 5px 8px; background: var(--card-background-color, #fff); }
   .filter { position: relative; }
@@ -150,7 +160,9 @@ const STYLE = `
   }
   .menu label { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 6px; cursor: pointer; font-size: 14px; }
   .menu label:hover { background: var(--secondary-background-color); }
-  .menu input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--primary-color); }
+  .menu #menu-query { position: sticky; top: 0; z-index: 1; margin-bottom: 4px; }
+  .menu #menu-none { padding: 8px; }
+  .menu [type=checkbox] { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--primary-color); }
   .menu button { width: 100%; }
   .chip.active { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
   .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--divider-color); margin-bottom: 16px; overflow-x: auto; scrollbar-width: none; }
@@ -273,6 +285,7 @@ class WatchlistPanel extends HTMLElement {
     this._sort = "default";
     this._filters = Object.fromEntries(FILTERS.map((f) => [f.key, new Set()]));
     this._menu = null; // Schlüssel des aufgeklappten Filters
+    this._menuQuery = ""; // Suche im aufgeklappten Filter
     this._allUnfinished = false; // „Noch nicht zu Ende“ aufgeklappt
     this._names = new Map(); // Folgentitel je Serie und Staffel
     this._dialog = null; // {type: "detail", id} | {type: "add"} | {type: "about"}
@@ -477,12 +490,10 @@ class WatchlistPanel extends HTMLElement {
     if (this._sort === "title" || this._tab === "watchlist") return titles.sort(byTitle);
     // „Gesehen am“, ohne Datum am Ende
     if (this._tab === "watched") return titles.sort((a, b) => (b.watched || "").localeCompare(a.watched || "") || byTitle(a, b));
-    if (this._tab === "paused") {
-      const seen = (t) => t.last_watched || t.progress_changed || t.status_changed;
-      return titles.sort((a, b) => seen(b).localeCompare(seen(a)));
-    }
-    const last = (t) => t.progress_changed || t.status_changed;
-    return titles.sort((a, b) => !!b.next_episode - !!a.next_episode || last(b).localeCompare(last(a)));
+    if (this._tab === "dropped") return titles.sort((a, b) => b.status_changed.localeCompare(a.status_changed));
+    // Zuletzt geschaut: „Eine Folge weiter“, sonst die letzte Änderung am Fortschritt
+    const seen = (t) => t.last_watched || t.progress_changed || t.status_changed;
+    return titles.sort((a, b) => seen(b).localeCompare(seen(a)));
   }
 
   _renderMain() {
@@ -511,7 +522,7 @@ class WatchlistPanel extends HTMLElement {
     main.querySelectorAll("[data-type]").forEach((el) =>
       el.addEventListener("click", () => { this._type = el.dataset.type; this._renderMain(); }));
     main.querySelectorAll("[data-filter]").forEach((el) =>
-      el.addEventListener("click", () => { this._menu = this._menu === el.dataset.filter ? null : el.dataset.filter; this._renderMain(); }));
+      el.addEventListener("click", () => { this._menu = this._menu === el.dataset.filter ? null : el.dataset.filter; this._menuQuery = ""; this._renderMain(); }));
     main.querySelectorAll("[data-choice]").forEach((el) =>
       el.addEventListener("change", () => {
         const chosen = this._filters[this._menu];
@@ -522,6 +533,8 @@ class WatchlistPanel extends HTMLElement {
     main.querySelector("[data-clear]")?.addEventListener("click", () => { this._filters[this._menu].clear(); this._menu = null; this._renderMain(); });
     main.querySelector("#clear-all")?.addEventListener("click", () => { this._clearFilters(); this._renderMain(); });
     main.querySelector("#sort")?.addEventListener("change", (ev) => { this._sort = ev.target.value; this._renderMain(); });
+    main.querySelector("#menu-query")?.addEventListener("input", (ev) => { this._menuQuery = ev.target.value; this._searchMenu(); });
+    this._searchMenu();
     if (menuScroll) main.querySelector(".menu")?.scrollTo(0, menuScroll);
     main.querySelectorAll("[data-expand]").forEach((el) =>
       el.addEventListener("click", () => {
@@ -537,7 +550,20 @@ class WatchlistPanel extends HTMLElement {
     main.querySelector("#add-empty")?.addEventListener("click", () => this._openAdd());
     main.querySelector("#add-found")?.addEventListener("click", () =>
       this._openAdd({ type: "add", seq: 0, results: [], kind: "all", query: this._query.trim() }));
-    if (focusKey) main.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus();
+    if (focusKey) {
+      const el = main.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
+      el?.focus();
+      if (el?.id === "menu-query") el.setSelectionRange(el.value.length, el.value.length);
+    }
+  }
+
+  // Blendet nur aus, damit beim Tippen die Tastatur offen bleibt
+  _searchMenu() {
+    if (!this._$("#menu-query")) return;
+    const wanted = plain(this._menuQuery.trim());
+    const labels = [...this.shadowRoot.querySelectorAll(".menu label")];
+    labels.forEach((el) => { el.hidden = !plain(el.textContent).includes(wanted); });
+    this._$("#menu-none").hidden = labels.some((el) => !el.hidden);
   }
 
   _listsHtml() {
@@ -546,7 +572,7 @@ class WatchlistPanel extends HTMLElement {
       const options = [...new Set(typed.flatMap(f.of))]
         .map((value) => ({ value, name: f.key === "person" ? this._personName(value) : value }))
         .filter((o) => o.name)
-        .sort((a, b) => a.name.localeCompare(b.name, "de"));
+        .sort((a, b) => (f.key === "provider" ? providerRank(a.name) - providerRank(b.name) : 0) || a.name.localeCompare(b.name, "de"));
       // Eine Auswahl kann mit dem letzten passenden Titel oder dem Wechsel der Art wegfallen
       this._filters[f.key] = new Set(options.map((o) => o.value).filter((v) => this._filters[f.key].has(v)));
       return options.length ? this._filterHtml(f, options) : "";
@@ -602,6 +628,7 @@ class WatchlistPanel extends HTMLElement {
       <div class="filter ${chosen.length ? "active" : ""}">
         <button class="chip" id="filter-${f.key}" data-filter="${f.key}" data-key="filter-${f.key}" aria-expanded="${open}">${esc(label)} ▾</button>
         ${open ? `<div class="menu" role="group" aria-label="${f.many}">
+          ${f.search ? `<input type="search" id="menu-query" data-key="menu-query" placeholder="${f.search}" aria-label="${f.search}" autocomplete="off" value="${esc(this._menuQuery)}"><div class="sub" id="menu-none" role="status" hidden>Nichts gefunden</div>` : ""}
           ${options.map((o) => `<label><input type="checkbox" data-choice="${esc(o.value)}" data-key="${f.key}-${esc(o.value)}" ${this._filters[f.key].has(o.value) ? "checked" : ""}>${esc(o.name)}</label>`).join("")}
           ${chosen.length ? `<button class="flat" data-clear>Auswahl aufheben</button>` : ""}
         </div>` : ""}
@@ -647,19 +674,20 @@ class WatchlistPanel extends HTMLElement {
   }
 
   _tileHtml(t, showList = false) {
-    const started = t.status === "watching" || t.status === "paused";
+    const watching = t.status === "watching";
+    const series = t.media_type === "tv";
     const together = t.companions.map((id) => this._personName(id)).filter(Boolean).join(", ");
     const lines = showList ? [LIST_LABEL[t.status]] : [];
-    if (started) lines.push(withName(progressText(t), t.episode_name));
-    if (started && t.hint && (t.hint === "incomplete" || !this._nextHint(t))) lines.push(hintText(t));
-    if (t.status === "watchlist") lines.push([TYPE_LABEL[t.media_type], t.year].filter(Boolean).join(" · "));
+    if (series && (watching || t.status === "dropped")) lines.push(withName(progressText(t), t.episode_name));
+    if (watching && t.hint && !this._nextHint(t)) lines.push(HINTS[t.hint]);
+    if (t.status === "watchlist" || (t.status === "dropped" && !series)) lines.push([TYPE_LABEL[t.media_type], t.year].filter(Boolean).join(" · "));
     if (t.status === "watched") lines.push(t.watched ? formatDate(t.watched) : "Ohne Datum");
-    if (this._nextHint(t)) lines.push(this._nextHint(t));
+    if (t.status !== "dropped" && this._nextHint(t)) lines.push(this._nextHint(t));
     return `
       <div class="tile">
         <button class="open" data-open="${esc(t.id)}" data-key="tile-${esc(t.id)}">
           <div class="poster">${this._poster(t)}
-            ${t.status === "watched" && t.hint ? `<span class="tag new">${hintText(t)}</span>` : ""}
+            ${t.status === "watched" && t.hint ? `<span class="tag new">${HINTS[t.hint]}</span>` : ""}
             ${together ? `<span class="together" role="img" title="Zusammen mit ${esc(together)}" aria-label="Zusammen mit ${esc(together)}"><ha-icon icon="mdi:account-multiple"></ha-icon></span>` : ""}
             ${t.status === "watched" ? `<span class="tag">${TYPE_LABEL[t.media_type]}</span>` : ""}
           </div>
@@ -667,7 +695,7 @@ class WatchlistPanel extends HTMLElement {
           ${lines.map((l) => `<div class="sub">${esc(l)}</div>`).join("")}
           ${t.rating ? `<div class="stars" role="img" aria-label="${t.rating} von 5 Sternen">${stars(t.rating)}</div>` : ""}
         </button>
-        ${started && t.next_episode ? `<button class="next" data-next="${esc(t.id)}" data-key="next-${esc(t.id)}" title="${esc(withName(ep(...t.next_episode), t.next_episode_name))} als gesehen eintragen">✓ ${ep(...t.next_episode)}</button>` : ""}
+        ${watching && t.next_episode ? `<button class="next" data-next="${esc(t.id)}" data-key="next-${esc(t.id)}" title="${esc(withName(ep(...t.next_episode), t.next_episode_name))} als gesehen eintragen">✓ ${ep(...t.next_episode)}</button>` : ""}
       </div>`;
   }
 
@@ -679,8 +707,8 @@ class WatchlistPanel extends HTMLElement {
       ? (this._type === "movie"
         ? "Filme wechseln direkt von der Merkliste zu „Gesehen“."
         : "Du schaust gerade keine Serie. Trage bei einer Serie die erste Folge ein, dann erscheint sie hier.")
-      : this._tab === "paused"
-        ? "Hier stehen Serien, die du angefangen hast und vielleicht später weiterschaust."
+      : this._tab === "dropped"
+        ? "Hier stehen Serien und Filme, die du bewusst nicht weiterschauen willst."
       : this._tab === "watchlist"
         ? "Deine Merkliste ist leer. Füge Serien und Filme hinzu, die du noch sehen möchtest."
         : "Hier stehen Serien und Filme, die du gesehen hast.";
@@ -827,26 +855,33 @@ class WatchlistPanel extends HTMLElement {
 
   _tagsField() {
     return `<div class="field"><div class="lbl">Tags</div><div class="chips" id="tags"></div>
-      <div class="row" id="tag-new" style="margin-top:8px"><input type="text" id="tag-name" maxlength="40" placeholder="Neuer Tag" aria-label="Neuer Tag" autocomplete="off">
-        <button class="flat" id="tag-add">Hinzufügen</button><button class="flat" id="tag-edit"></button></div></div>`;
+      <div class="row" id="tag-new" style="margin-top:8px" hidden><input type="text" id="tag-name" maxlength="40" placeholder="Neuer Tag" aria-label="Neuer Tag" autocomplete="off">
+        <button class="flat" id="tag-add">Hinzufügen</button></div></div>`;
   }
 
-  // Zum Vergeben antippen. „Bearbeiten“ macht aus den Tags Felder zum Umbenennen und Löschen.
+  // Zum Vergeben antippen. Plus öffnet das Feld für einen neuen Tag, der Stift Umbenennen und Löschen.
   _renderTags(t) {
     const el = this._$("#tags");
-    const editing = !!this._dialog.editTags;
+    const mode = this._dialog.tagMode;
+    const editing = mode === "edit";
     const focused = this.shadowRoot.activeElement?.dataset?.key;
     const all = this._data.tags;
+    const tool = (key, icon, label) => {
+      const text = mode === key ? "Fertig" : label;
+      return `<button class="flat tool" data-tool="${key}" data-key="tool-${key}" aria-expanded="${mode === key}" aria-label="${text}" title="${text}"><ha-icon icon="mdi:${mode === key ? "check" : icon}"></ha-icon></button>`;
+    };
     el.innerHTML = all.map((tag) => {
       const on = t.tags.includes(tag);
       return editing
         ? `<div class="row" style="width:100%"><input type="text" data-rename="${esc(tag)}" data-key="rename-${esc(tag)}" value="${esc(tag)}" maxlength="40" aria-label="${esc(tag)} umbenennen"><button class="danger" data-untag="${esc(tag)}" data-key="untag-${esc(tag)}" aria-label="${esc(tag)} löschen">Löschen</button></div>`
         : `<button class="chip ${on ? "active" : ""}" data-tag="${esc(tag)}" data-key="tag-${esc(tag)}" aria-pressed="${on}">${on ? "✓ " : ""}${esc(tag)}</button>`;
-    }).join("");
-    const edit = this._$("#tag-edit");
-    edit.textContent = editing ? "Fertig bearbeitet" : "Bearbeiten";
-    edit.hidden = !editing && !all.length;
-    this._$("#tag-name").hidden = this._$("#tag-add").hidden = editing;
+    }).join("") + `<span class="tools">${editing ? "" : tool("new", "plus", "Neuer Tag")}${all.length || editing ? tool("edit", "pencil-outline", "Tags bearbeiten") : ""}</span>`;
+    this._$("#tag-new").hidden = mode !== "new";
+    el.querySelectorAll("[data-tool]").forEach((b) => b.addEventListener("click", () => {
+      this._dialog.tagMode = mode === b.dataset.tool ? null : b.dataset.tool;
+      this._renderTags(this._title(t.id) || t);
+      if (this._dialog.tagMode === "new") this._$("#tag-name").focus();
+    }));
     el.querySelectorAll("[data-tag]").forEach((b) => b.addEventListener("click", () =>
       this._change("update", t.id, { [t.tags.includes(b.dataset.tag) ? "remove_tag" : "add_tag"]: b.dataset.tag })));
     el.querySelectorAll("[data-rename]").forEach((input) => {
@@ -958,14 +993,14 @@ class WatchlistPanel extends HTMLElement {
     const tagName = dlg.querySelector("#tag-name");
     const addTag = async () => {
       const name = tagName.value.trim();
-      if (name && await this._change("update", id, { add_tag: name })) tagName.value = "";
+      if (!name || !await this._change("update", id, { add_tag: name }) || this._dialog?.id !== id) return;
+      tagName.value = "";
+      this._dialog.tagMode = null;
+      this._renderTags(this._title(id));
+      this._$('[data-tool="new"]').focus();
     };
     tagName.addEventListener("keydown", (ev) => { if (ev.key === "Enter") addTag(); });
     dlg.querySelector("#tag-add").addEventListener("click", addTag);
-    dlg.querySelector("#tag-edit").addEventListener("click", () => {
-      this._dialog.editTags = !this._dialog.editTags;
-      this._renderTags(this._title(id));
-    });
     dlg.querySelector("#done").addEventListener("click", () => this._closeDialog());
     dlg.querySelector("#delete").addEventListener("click", async () => {
       if (!confirm(`„${t.title}“ wirklich löschen? Bewertung, Fortschritt und Notizen gehen verloren.`)) return;
@@ -1016,7 +1051,7 @@ class WatchlistPanel extends HTMLElement {
       ${this._episodeRow(t, season, season === t.season ? t.episode : 0)}
       ${t.episode_name && season === t.season ? `<div class="sub ep" style="margin-top:8px">${esc(`${ep(t.season, t.episode)} · ${t.episode_name}`)}</div>` : ""}
       ${t.next_episode ? `<button id="p-next">Eine Folge weiter: ${ep(...t.next_episode)}</button>` : ""}
-      ${t.hint ? `<div class="sub" style="margin-top:8px">${hintText(t)}</div>` : ""}
+      ${t.hint ? `<div class="sub" style="margin-top:8px">${HINTS[t.hint]}</div>` : ""}
       <div><a class="more" href="${tmdbUrl(t)}" target="_blank" rel="noreferrer">Mehr auf TMDB${t.season ? ` zu ${ep(t.season, t.episode)}` : ""}</a></div>`;
     box.querySelector("#p-season").addEventListener("change", (ev) => {
       const value = +ev.target.value;
@@ -1152,23 +1187,10 @@ class WatchlistPanel extends HTMLElement {
     save.disabled = false;
     dlg.querySelector("#back").addEventListener("click", back);
 
-    // „Gesehen“ mit einer früheren Folge heißt: nicht zu Ende gesehen
-    const seenPartly = () => {
-      const [season, episode] = t.last_aired || [0, 0];
-      return state.status === "watched" && !!state.episode
-        && (state.season < season || (state.season === season && state.episode < episode));
-    };
-    const markPartly = () => {
-      extra.querySelector("#partly").hidden = !seenPartly();
-      const date = extra.querySelector("#watched-field");
-      if (date) date.hidden = seenPartly();
-    };
     const renderEpisodes = () => {
       extra.querySelector("#episodes").innerHTML = `<div class="field"><div class="lbl">Zuletzt gesehene Folge</div>${t.seasons.length
         ? this._episodeRow(t, state.season, state.episode, state.status === "watched" ? "Komplett gesehen" : undefined)
-        : `<div class="sub">TMDB kennt noch keine Folgen.</div>`}
-        <div class="sub" id="partly" role="status" style="margin-top:8px" hidden>Kommt in die Liste „${LIST_LABEL.paused}“, weil dir noch Folgen fehlen.</div></div>`;
-      markPartly();
+        : `<div class="sub">TMDB kennt noch keine Folgen.</div>`}</div>`;
       this._fillNames(t, state.season);
       extra.querySelector("#p-season")?.addEventListener("change", (ev) => {
         state.season = +ev.target.value;
@@ -1176,7 +1198,7 @@ class WatchlistPanel extends HTMLElement {
         renderEpisodes();
         extra.querySelector(state.season ? "#p-episode" : "#p-season").focus();
       });
-      extra.querySelector("#p-episode")?.addEventListener("change", (ev) => { state.episode = +ev.target.value; errEl.textContent = ""; markPartly(); });
+      extra.querySelector("#p-episode")?.addEventListener("change", (ev) => { state.episode = +ev.target.value; errEl.textContent = ""; });
     };
     const renderRating = () => this._renderStars(state.rating, (rating) => { state.rating = rating; renderRating(); });
     const renderPeople = () =>
@@ -1212,8 +1234,7 @@ class WatchlistPanel extends HTMLElement {
           extra.querySelector("#p-episode").focus();
           return;
         }
-        // Bis zur letzten erschienenen Folge ist „Gesehen“ dasselbe wie „Komplett gesehen“
-        if (state.status !== "watched" || seenPartly()) Object.assign(data, { season: state.season, episode: state.episode });
+        Object.assign(data, { season: state.season, episode: state.episode });
       }
       if (state.status !== "watchlist") Object.assign(data, { rating: state.rating, notes: state.notes });
       if (state.status === "watched") data.watched = state.watched;

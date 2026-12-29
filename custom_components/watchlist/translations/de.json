@@ -66,8 +66,8 @@
       "options": {
         "watchlist": "Merkliste",
         "watching": "Schaue ich gerade",
-        "paused": "Nicht zu Ende gesehen",
-        "watched": "Gesehen"
+        "watched": "Gesehen",
+        "dropped": "Abgebrochen"
       }
     },
     "media_type": {
@@ -97,6 +97,10 @@
         "status": {
           "name": "Liste",
           "description": "In welche Liste der Titel kommt."
+        },
+        "companions": {
+          "name": "Zusammen mit",
+          "description": "Wer mitschaut. Der Titel erscheint auch in deren Listen."
         },
         "person": {
           "name": "Person",
@@ -227,6 +231,28 @@
         "remove": {
           "name": "Entfernen",
           "description": "Tags, die der Titel verlieren soll."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wessen Listen gemeint sind. Ohne Angabe die eigenen; in Automationen nötig, sobald mehrere Personen das Sofaschaf nutzen."
+        }
+      }
+    },
+    "change_companions": {
+      "name": "Zusammen mit ändern",
+      "description": "Legt fest, wer einen Titel mitschaut. Fehlt er bei der anderen Person, wird er dort angelegt. Der Stand gilt für alle, niemand wird zurückgesetzt.",
+      "fields": {
+        "title": {
+          "name": "Titel",
+          "description": "Name (auch ein Teil davon) oder ID des Titels."
+        },
+        "add": {
+          "name": "Hinzufügen",
+          "description": "Eine oder mehrere Personen, die mitschauen."
+        },
+        "remove": {
+          "name": "Entfernen",
+          "description": "Personen, die nicht mehr mitschauen. Ihre Liste läuft dann getrennt weiter."
         },
         "person": {
           "name": "Person",

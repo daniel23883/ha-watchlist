@@ -26,8 +26,14 @@ add_title:
           options:
             - watchlist
             - watching
-            - paused
             - watched
+            - dropped
+    companions:
+      selector: &persons
+        entity:
+          multiple: true
+          filter:
+            domain: person
     person: &person
       selector:
         entity:
@@ -115,6 +121,15 @@ change_tags:
           multiple: true
     remove:
       selector: *tags
+    person: *person
+
+change_companions:
+  fields:
+    title: *title
+    add:
+      selector: *persons
+    remove:
+      selector: *persons
     person: *person
 
 get_titles:

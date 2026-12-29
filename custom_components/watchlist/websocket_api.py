@@ -11,12 +11,12 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, MEDIA_TYPES, SIGNAL_UPDATED, STATUSES
 from .library import Title, WatchLibrary, get_library
-from .people import async_get_people
+from .people import async_check_companions, async_get_people
 from .tmdb import TmdbAuthError, TmdbError
 
 type _Handler = Callable[
@@ -90,11 +90,6 @@ def _snapshot(library: WatchLibrary, user_id: str, people: dict[str, str]) -> di
         "tags": library.tags_of(user_id),
         "people": [{"id": key, "name": name} for key, name in people.items() if key != user_id],
     }
-
-
-async def _check_companions(hass: HomeAssistant, library: WatchLibrary, ids: list[str]) -> None:
-    if ids and not set(ids) <= set(await async_get_people(hass, library)):
-        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="person_unknown")
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
@@ -186,7 +181,7 @@ async def ws_season(hass, library, connection, msg) -> dict[str, Any]:
 @_command
 async def ws_add(hass, library, connection, msg) -> dict[str, Any]:
     """Einen Titel mit den Angaben aus dem Dialog hinzufügen."""
-    await _check_companions(hass, library, msg["companions"])
+    await async_check_companions(hass, library, msg["companions"])
     details = await library.client.async_details(msg["media_type"], msg["tmdb_id"])
     title = library.add(
         connection.user.id,
@@ -223,7 +218,7 @@ async def ws_update(hass, library, connection, msg) -> dict[str, Any]:
     """Liste, Fortschritt, Bewertung, Datum, Notizen oder Tags ändern."""
     title = library.find(connection.user.id, msg["title_id"])
     if "companions" in msg:
-        await _check_companions(hass, library, msg["companions"])
+        await async_check_companions(hass, library, msg["companions"])
         library.set_companions(title, msg["companions"])
     if "status" in msg:
         library.set_status(title, msg["status"])

@@ -66,8 +66,8 @@
       "options": {
         "watchlist": "Watchlist",
         "watching": "Watching",
-        "paused": "Not finished",
-        "watched": "Watched"
+        "watched": "Watched",
+        "dropped": "Dropped"
       }
     },
     "media_type": {
@@ -97,6 +97,10 @@
         "status": {
           "name": "List",
           "description": "The list to add the title to."
+        },
+        "companions": {
+          "name": "Together with",
+          "description": "Who watches along. The title also appears in their lists."
         },
         "person": {
           "name": "Person",
@@ -227,6 +231,28 @@
         "remove": {
           "name": "Remove",
           "description": "Tags to take off this title."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Whose lists to use. Defaults to your own; required in automations once several people use Sofaschaf."
+        }
+      }
+    },
+    "change_companions": {
+      "name": "Change companions",
+      "description": "Sets who watches a title together. If the other person does not have it yet, it is added there. Progress applies to everyone, nobody is set back.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "Name (or part of it) or ID of the title."
+        },
+        "add": {
+          "name": "Add",
+          "description": "One or more people who watch along."
+        },
+        "remove": {
+          "name": "Remove",
+          "description": "People who no longer watch along. Their list continues on its own."
         },
         "person": {
           "name": "Person",
