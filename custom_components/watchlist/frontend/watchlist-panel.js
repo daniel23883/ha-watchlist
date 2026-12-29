@@ -556,7 +556,7 @@ class WatchlistPanel extends HTMLElement {
       <div class="chips">
         ${TYPES.map((t) => `<button class="chip ${t.key === this._type ? "active" : ""}" data-type="${t.key}" data-key="type-${t.key}" aria-pressed="${t.key === this._type}">${t.label}</button>`).join("")}
         ${menus}
-        <label class="sort">Sortieren nach <select id="sort" data-key="sort">${SORTS.map((s) => `<option value="${s.key}" ${s.key === this._sort ? "selected" : ""}>${s.label}</option>`).join("")}</select></label>
+        <label class="sort">Sortieren nach <select id="sort" data-key="sort">${SORTS.map((s) => `<option value="${s.key}" ${s.key === this._sort ? "selected" : ""}>${s.key === "default" && this._tab === "watched" ? "Gesehen am" : s.label}</option>`).join("")}</select></label>
       </div>
       <div class="tabs">
         ${LISTS.map((l) => `<button class="tab ${l.key === this._tab ? "active" : ""}" data-tab="${l.key}" data-key="tab-${l.key}" aria-pressed="${l.key === this._tab}">${l.label} (${visible.filter((t) => t.status === l.key).length})</button>`).join("")}
