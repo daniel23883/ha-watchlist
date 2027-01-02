@@ -25,9 +25,10 @@ const providerRank = (name) => (BIG_PROVIDERS.indexOf(name) + 1) || BIG_PROVIDER
 // Aufklappbare Filter: Es erscheint alles, was zu mindestens einer Auswahl je Filter passt.
 const FILTERS = [
   { key: "genre", all: "Alle Genres", many: "Genres", of: (t) => t.genres },
-  { key: "provider", all: "Alle Anbieter", many: "Anbieter", of: (t) => (t.providers || []).map((p) => providerName(p.name)), search: "Anbieter suchen" },
+  { key: "provider", all: "Alle Anbieter", many: "Anbieter", of: (t) => (t.providers || []).map((p) => providerName(p.name)), rank: providerRank, search: "Anbieter suchen" },
   { key: "person", all: "Zusammen mit", many: "Personen", of: (t) => t.companions },
   { key: "tag", all: "Alle Tags", many: "Tags", of: (t) => t.tags },
+  { key: "rating", all: "Alle Sterne", many: "Bewertungen", of: (t) => (t.rating ? [plural(t.rating, "Stern", "Sterne")] : []), rank: (name) => -parseInt(name, 10) },
 ];
 const SORTS = [
   { key: "default", label: "Standard" },
@@ -66,6 +67,9 @@ const SNACK_TIME = 8000;
 const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const stars = (rating) => "★".repeat(rating) + "☆".repeat(5 - rating);
 const num = (n, digits = 0) => n.toLocaleString("de-DE", { maximumFractionDigits: digits });
+// Bewertung der TMDB-Nutzer, leer ohne Stimmen
+const votesText = (t) => (t.vote_count
+  ? `TMDB ${num(t.vote_average, 1)} von 10 · ${t.vote_count.toLocaleString("de-DE")} ${t.vote_count === 1 ? "Stimme" : "Stimmen"}` : "");
 // Datum JJJJ-MM-TT ohne Umweg über die Zeitzone
 const formatDate = (day) => (day ? day.split("-").reverse().map(Number).join(".") : "");
 const dateLabel = (status) => `${status === "watched" ? "Gesehen am" : "Zuletzt gesehen am"} (optional)`;
@@ -122,7 +126,7 @@ const STYLE = `
   .ttl { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .open { background: none; color: inherit; padding: 0; text-align: left; display: block; width: 100%; border-radius: 8px; }
   .blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 16px; margin-bottom: 16px; }
-  .block { container-type: inline-size; min-width: 0; padding: 12px 16px; }
+  .block { min-width: 0; padding: 12px 16px; }
   .block h2 { margin: 0 0 4px; font-size: 16px; font-weight: 500; }
   .item { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
   .item .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
@@ -130,10 +134,8 @@ const STYLE = `
   .item .ph { font-size: 8px; padding: 2px; }
   .item .info { min-width: 0; }
   .item .sub { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .item > [data-next] { flex: none; padding: 7px 12px; font-size: 14px; }
+  .item > [data-next] { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
   .block > .flat { padding: 6px 0; font-size: 14px; }
-  .slim { display: none; }
-  @container (max-width: 480px) { .wide { display: none; } .slim { display: inline; } }
   .poster {
     aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; position: relative;
     background: var(--secondary-background-color); box-shadow: 0 2px 6px rgba(0, 0, 0, .2);
@@ -174,7 +176,11 @@ const STYLE = `
   .tile { min-width: 0; }
   .tile .ttl { font-size: 14px; margin-top: 6px; }
   .tile .sub { font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .tile .next { width: 100%; margin-top: 6px; padding: 6px 4px; font-size: 13px; }
+  /* Sterne stehen unten, damit sie in einer Reihe auf gleicher Höhe liegen */
+  .tile .open { height: 100%; display: flex; flex-direction: column; }
+  .tile .poster { flex: none; width: 100%; }
+  .tile .ttl { max-width: 100%; }
+  .tile .stars { margin-top: auto; }
   .stars { color: #f5b301; font-size: 14px; }
   .empty { text-align: center; padding: 48px 16px; color: var(--secondary-text-color); }
   .empty button { margin-top: 16px; }
@@ -189,7 +195,6 @@ const STYLE = `
   .dialog h2 { flex: none; margin: 0; padding: 20px 60px 8px 20px; font-size: 20px; font-weight: 500; }
   .close { position: absolute; top: 12px; right: 12px; padding: 6px; background: none; color: var(--secondary-text-color); display: inline-flex; }
   .detail { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 20px; }
-  .detail > .poster { align-self: start; }
   .overview { font-size: 14px; line-height: 1.45; margin: 8px 0 16px; }
   .field { margin-bottom: 16px; }
   .field .chips { margin-bottom: 0; }
@@ -230,13 +235,14 @@ const STYLE = `
   .error:not(:empty) { margin: 8px 0; }
   .footer .error:not(:empty) { margin: 0 0 8px; }
   .results { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-  .result { display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 8px; border: 1px solid var(--divider-color); background: none; color: inherit; text-align: left; width: 100%; }
+  .result { display: flex; gap: 12px; align-items: flex-start; padding: 8px; border-radius: 8px; border: 1px solid var(--divider-color); background: none; color: inherit; text-align: left; width: 100%; }
   .result:hover { background: var(--secondary-background-color); }
   .result .have { flex: none; font-size: 14px; color: var(--primary-color); }
   .result .poster { width: 52px; flex: none; border-radius: 4px; }
   .result .ph { font-size: 9px; padding: 2px; }
   .result .info { flex: 1; min-width: 0; }
   .result .ttl { white-space: normal; }
+  .result .about-it { margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .hint { color: var(--secondary-text-color); font-size: 14px; margin-top: 12px; }
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
   .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; }
@@ -270,7 +276,7 @@ const STYLE = `
     .dialog > .body { padding: 4px 16px 16px; }
     .dialog > .footer { padding-left: 16px; padding-right: 16px; }
     .detail { grid-template-columns: minmax(0, 1fr); }
-    .detail > .poster { width: 120px; }
+    .side > .poster { width: 120px; }
   }
 `;
 
@@ -573,7 +579,7 @@ class WatchlistPanel extends HTMLElement {
       const options = [...new Set(typed.flatMap(f.of))]
         .map((value) => ({ value, name: f.key === "person" ? this._personName(value) : value }))
         .filter((o) => o.name)
-        .sort((a, b) => (f.key === "provider" ? providerRank(a.name) - providerRank(b.name) : 0) || a.name.localeCompare(b.name, "de"));
+        .sort((a, b) => (f.rank ? f.rank(a.name) - f.rank(b.name) : 0) || a.name.localeCompare(b.name, "de"));
       // Eine Auswahl kann mit dem letzten passenden Titel oder dem Wechsel der Art wegfallen
       this._filters[f.key] = new Set(options.map((o) => o.value).filter((v) => this._filters[f.key].has(v)));
       return options.length ? this._filterHtml(f, options) : "";
@@ -668,7 +674,7 @@ class WatchlistPanel extends HTMLElement {
               <div class="poster">${this._poster(t, "w154")}</div>
               <div class="info"><div class="ttl">${esc(t.title)}</div><div class="sub">${esc(hint(t).join(" · "))}</div></div>
             </button>
-            ${t.next_episode ? `<button data-next="${esc(t.id)}" data-key="${key}next-${esc(t.id)}" aria-label="Eine Folge weiter: ${ep(...t.next_episode)}" title="${esc(withName(ep(...t.next_episode), t.next_episode_name))}"><span class="wide">Eine Folge weiter: </span><span class="slim">✓ </span>${ep(...t.next_episode)}</button>` : ""}
+            ${key === "recent" && t.next_episode ? `<button data-next="${esc(t.id)}" data-key="${key}next-${esc(t.id)}" aria-label="Eine Folge weiter: ${ep(...t.next_episode)}" title="Eine Folge weiter: ${esc(withName(ep(...t.next_episode), t.next_episode_name))}"><ha-icon icon="mdi:check"></ha-icon></button>` : ""}
           </div>`).join("")}
         ${more}
       </section>`;
@@ -697,7 +703,6 @@ class WatchlistPanel extends HTMLElement {
           ${lines.map((l) => `<div class="sub">${esc(l)}</div>`).join("")}
           ${t.rating ? `<div class="stars" role="img" aria-label="${t.rating} von 5 Sternen">${stars(t.rating)}</div>` : ""}
         </button>
-        ${watching && t.next_episode ? `<button class="next" data-next="${esc(t.id)}" data-key="next-${esc(t.id)}" title="${esc(withName(ep(...t.next_episode), t.next_episode_name))} als gesehen eintragen">✓ ${ep(...t.next_episode)}</button>` : ""}
       </div>`;
   }
 
@@ -790,7 +795,7 @@ class WatchlistPanel extends HTMLElement {
 
   // ---------- Details ----------
 
-  // Poster, Eckdaten, Streaming-Anbieter und Beschreibung, daneben die Felder
+  // Links Poster, Streaming-Anbieter und TMDB-Link, daneben Eckdaten, Beschreibung und die Felder
   _titleHtml(t, fields) {
     const meta = [
       TYPE_LABEL[t.media_type], t.year,
@@ -800,11 +805,15 @@ class WatchlistPanel extends HTMLElement {
     ].filter(Boolean).join(" · ");
     return `
       <div class="detail">
-        <div class="poster">${this._poster(t)}</div>
+        <div class="side">
+          <div class="poster">${this._poster(t)}</div>
+          ${this._providersHtml(t)}
+          <a class="more" id="more" target="_blank" rel="noreferrer" hidden></a>
+        </div>
         <div>
           <div class="sub">${esc(meta)}</div>
           ${t.series_status ? `<div class="sub" id="series-status">${[SERIES_STATUS[t.series_status], this._nextHint(t)].filter(Boolean).join(" · ")}</div>` : ""}
-          ${this._providersHtml(t)}
+          ${votesText(t) ? `<div class="sub" id="votes">${votesText(t)}</div>` : ""}
           <div class="overview">${esc(t.overview)}</div>
           ${fields}
         </div>
@@ -1041,7 +1050,12 @@ class WatchlistPanel extends HTMLElement {
     const focusId = this.shadowRoot.activeElement?.id;
     this._renderStars(t.rating, (rating) => this._change("update", t.id, { rating }));
     this._renderTags(t);
-    if (t.media_type === "tv") this._renderProgress(t, t.season || 0, focusId);
+    if (t.media_type !== "tv") return;
+    const more = this._$("#more");
+    more.hidden = false;
+    more.href = tmdbUrl(t);
+    more.textContent = `Mehr auf TMDB${t.season ? ` zu ${ep(t.season, t.episode)}` : ""}`;
+    this._renderProgress(t, t.season || 0, focusId);
   }
 
   // Die Staffel wird erst mit der gewählten Folge gespeichert.
@@ -1055,8 +1069,7 @@ class WatchlistPanel extends HTMLElement {
       ${this._episodeRow(t, season, season === t.season ? t.episode : 0)}
       ${t.episode_name && season === t.season ? `<div class="sub ep" style="margin-top:8px">${esc(`${ep(t.season, t.episode)} · ${t.episode_name}`)}</div>` : ""}
       ${t.next_episode ? `<button id="p-next">Eine Folge weiter: ${ep(...t.next_episode)}</button>` : ""}
-      ${t.hint ? `<div class="sub" style="margin-top:8px">${HINTS[t.hint]}</div>` : ""}
-      <div><a class="more" href="${tmdbUrl(t)}" target="_blank" rel="noreferrer">Mehr auf TMDB${t.season ? ` zu ${ep(t.season, t.episode)}` : ""}</a></div>`;
+      ${t.hint ? `<div class="sub" style="margin-top:8px">${HINTS[t.hint]}</div>` : ""}`;
     box.querySelector("#p-season").addEventListener("change", (ev) => {
       const value = +ev.target.value;
       if (!value) this._change("update", t.id, { season: 0, episode: 0 });
@@ -1101,6 +1114,9 @@ class WatchlistPanel extends HTMLElement {
             <div class="info">
               <div class="ttl">${esc(r.title)}</div>
               <div class="sub">${esc([TYPE_LABEL[r.media_type], r.year].filter(Boolean).join(" · ") + other)}</div>
+              ${r.genres.length ? `<div class="sub">${esc(r.genres.join(", "))}</div>` : ""}
+              ${votesText(r) ? `<div class="sub">${votesText(r)}</div>` : ""}
+              ${r.overview ? `<div class="sub about-it">${esc(r.overview)}</div>` : ""}
             </div>
             ${have ? `<div class="have">✓ ${LIST_LABEL[have.status]}</div>` : ""}
           </button>`;

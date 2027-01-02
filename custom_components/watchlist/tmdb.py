@@ -69,6 +69,9 @@ class SearchResult:
     year: int | None
     overview: str
     poster_path: str | None
+    vote_average: float  # 0 bis 10
+    vote_count: int
+    genres: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -84,6 +87,9 @@ class Details:
     poster_path: str | None = None
     genres: list[str] = field(default_factory=list)
     runtime: int | None = None
+    # Bewertung der TMDB-Nutzer, None: mit einer älteren Version gespeichert
+    vote_average: float | None = None
+    vote_count: int | None = None
     # Streaming im Abo: [{"name", "logo_path"}], None solange noch nie abgefragt
     providers: list[dict[str, str | None]] | None = None
     # Nur Serien: [Staffelnummer, Anzahl Folgen], ohne Specials
@@ -110,6 +116,7 @@ class TmdbClient:
         """Initialisieren."""
         self._session = async_get_clientsession(hass)
         self._api_key = api_key
+        self._genres: dict[str, dict[int, str]] = {}
 
     async def _get(self, path: str, **params: str) -> dict[str, Any]:
         headers = {"Accept": "application/json"}
@@ -142,27 +149,45 @@ class TmdbClient:
     async def async_search(self, query: str, media_type: str | None = None) -> list[SearchResult]:
         """Serien und Filme suchen: genaue Titel zuerst, sonst Serien vor Filmen."""
         types = (media_type,) if media_type else (TYPE_TV, TYPE_MOVIE)
-        answers = await asyncio.gather(
-            *(
-                self._get(
-                    f"/search/{kind}",
-                    query=_plain(query),
-                    language=TMDB_LANGUAGE,
-                    include_adult="false",
+        answers, genres = await asyncio.gather(
+            asyncio.gather(
+                *(
+                    self._get(
+                        f"/search/{kind}",
+                        query=_plain(query),
+                        language=TMDB_LANGUAGE,
+                        include_adult="false",
+                    )
+                    for kind in types
                 )
-                for kind in types
-            )
+            ),
+            asyncio.gather(*(self._genre_names(kind) for kind in types)),
         )
         limit = _MAX_RESULTS // len(types)
         results: list[SearchResult] = []
-        for kind, data in zip(types, answers, strict=True):
-            results.extend(_result(kind, raw) for raw in data.get("results", [])[:limit])
+        for kind, data, names in zip(types, answers, genres, strict=True):
+            for raw in data.get("results", [])[:limit]:
+                result = _result(kind, raw)
+                result.genres = [names[g] for g in raw.get("genre_ids") or [] if g in names]
+                results.append(result)
         wanted = _plain(query.strip()).casefold()
         return sorted(
             results,
             key=lambda r: wanted
             not in (_plain(r.title).casefold(), _plain(r.original_title or "").casefold()),
         )
+
+    async def _genre_names(self, media_type: str) -> dict[int, str]:
+        """Namen der Genres, die Suche nennt nur Nummern. Ohne sie geht die Suche auch."""
+        if media_type not in self._genres:
+            try:
+                data = await self._get(f"/genre/{media_type}/list", language=TMDB_LANGUAGE)
+            except TmdbError:
+                return {}
+            self._genres[media_type] = {
+                g["id"]: g["name"] for g in data.get("genres") or [] if g.get("name")
+            }
+        return self._genres[media_type]
 
     async def async_details(self, media_type: str, tmdb_id: int) -> Details:
         """Details eines Titels, bei Serien mit Staffeln und Folgen."""
@@ -181,6 +206,8 @@ class TmdbClient:
             overview=base.overview or _english_overview(data),
             poster_path=base.poster_path,
             genres=[g["name"] for g in data.get("genres") or [] if g.get("name")],
+            vote_average=base.vote_average,
+            vote_count=base.vote_count,
             providers=_providers(data),
         )
         if media_type == TYPE_MOVIE:
@@ -260,6 +287,8 @@ def _result(media_type: str, raw: dict[str, Any]) -> SearchResult:
         year=_year(raw.get("first_air_date" if tv else "release_date")),
         overview=raw.get("overview") or "",
         poster_path=raw.get("poster_path"),
+        vote_average=raw.get("vote_average") or 0,
+        vote_count=raw.get("vote_count") or 0,
     )
 
 

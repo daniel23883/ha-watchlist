@@ -529,6 +529,7 @@ async def test_update_from_0_7_0(hass, tmdb, hass_storage):
     """„Nicht zu Ende gesehen“ geht in „Schaue ich gerade“ auf."""
     base = {"user_id": "u", "media_type": "tv", "seasons": [[1, 3], [2, 2]], "last_aired": [2, 2]}
     base |= {"providers": [], "season_names": {}, "series_status": "ended", "ended": True}
+    base |= {"vote_count": 0}
     base |= {"refreshed": dt_util.utcnow().isoformat(), "status_changed": "2026-12-01T10:00:00+00:00"}
     old = [
         {**base, "id": "a", "tmdb_id": 100, "title": "Dark", "status": "paused", "season": 1,
@@ -591,7 +592,20 @@ async def test_update_from_0_5_0(hass, tmdb, hass_storage):
     assert (dark.watched, dark.earlier) == (None, ["2020-01-01"])
     assert done.status == "watched"
     assert (dark.season_names, done.season_names) == ({"2": "Zeit"}, {})
+    assert (dark.vote_average, dark.vote_count, done.vote_count) == (8.4, 7000, 0)
     assert library.due_for_refresh(dt_util.utcnow()) == []
+
+
+async def test_search_details(tmdb, entry):
+    """Treffer mit Genres und TMDB-Note. Fehlen die Genre-Namen, geht die Suche trotzdem."""
+    client = entry.runtime_data.client
+    dark, _, film = await client.async_search("Dark")
+    assert (dark.genres, dark.vote_average, dark.vote_count) == (["Drama"], 8.4, 7000)
+    assert (film.genres, film.vote_average, film.vote_count) == ([], 0, 0)
+    await client.async_search("Dark")
+    asked = [str(call[1].path) for call in tmdb.mock_calls]
+    assert asked.count("/3/genre/tv/list") == 1  # gemerkt
+    assert asked.count("/3/genre/movie/list") == 2  # nach einem Fehler neu versucht
 
 
 async def test_notes_and_reading_titles(hass, entry, people):

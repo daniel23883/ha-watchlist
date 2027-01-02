@@ -12,8 +12,8 @@ Es ist das Geschwisterchen vom [Bücherschaf](https://github.com/daniel23883/ha-
 ## Funktionen
 
 - **Vier Listen:** „Schaue ich gerade“, „Merkliste“, „Gesehen“ und „Abgebrochen“.
-- **Filtern und sortieren:** nach Serien oder Filmen, Genres, Streaming-Anbietern, Tags und Personen, mit denen
-  du schaust. Je Filter gehen mehrere zugleich. Große Anbieter
+- **Filtern und sortieren:** nach Serien oder Filmen, Genres, Streaming-Anbietern, Tags, deinen Sternen und
+  Personen, mit denen du schaust. Je Filter gehen mehrere zugleich. Große Anbieter
   stehen oben, die übrigen findest du über das Suchfeld. Sortiert wird auf Wunsch von A bis Z, nach Sternen oder
   zuletzt hinzugefügt.
 - **Eigene Listen für jede Person**, passend zur Anmeldung in Home Assistant.
@@ -26,7 +26,9 @@ Es ist das Geschwisterchen vom [Bücherschaf](https://github.com/daniel23883/ha-
 - **Eigene Tags** wie „Top-Serie“: im Titel vergeben, neue eintippen, umbenennen oder löschen. Jede Person hat eigene.
 - **Suche in deinen Listen:** ein paar Buchstaben zeigen, ob und wo ein Titel schon eingetragen ist.
 - **Suche** bei TMDB über Serien und Filme zusammen. Ein Tipp auf einen Treffer öffnet den Dialog,
-  in dem du Liste, Folge, Bewertung, Datum und Notizen einträgst.
+  in dem du Liste, Folge, Bewertung, Datum und Notizen einträgst. Beschreibung, Genres und TMDB-Note helfen bei
+  gleichnamigen Titeln.
+- **TMDB-Note:** Durchschnitt und Anzahl der Stimmen stehen oben im Titel.
 - **Streaming-Anbieter:** bei welchen Diensten ein Titel in Deutschland im Abo läuft.
 - **Link „Mehr auf TMDB“** zur zuletzt gesehenen Folge.
 - **Statistik:** Gesehenes pro Monat oder Jahr und die Verteilung der Bewertungen.
@@ -63,7 +65,8 @@ die Serie erscheint nicht mehr unter „Noch nicht zu Ende“. „Schaue ich ger
 geschaute Serie zuerst.
 
 „Eine Folge weiter“ kannst du direkt nach dem Tippen
-rückgängig machen, das gilt dann auch bei den Mitschauenden.
+rückgängig machen, das gilt dann auch bei den Mitschauenden. Du findest es als Häkchen unter
+„Zuletzt geschaut“ und im Dialog jeder Serie.
 
 Unter „Zuletzt geschaut“ zählt bei Filmen und fertigen Serien „Gesehen am“, bei laufenden Serien
 „Zuletzt gesehen am“. Das füllt „Eine Folge weiter“ selbst aus, und du kannst es im Titel ändern.

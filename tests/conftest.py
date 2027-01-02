@@ -20,6 +20,8 @@ def series(**changes):
         "overview": "Vier Familien in Winden.",
         "poster_path": "/dark.jpg",
         "genres": [{"id": 1, "name": "Drama"}],
+        "vote_average": 8.4,
+        "vote_count": 7000,
         "status": "Ended",
         "seasons": [
             {"season_number": 0, "episode_count": 4, "air_date": "2017-01-01"},
@@ -74,8 +76,17 @@ def tmdb(aioclient_mock):
     aioclient_mock.get(f"{TMDB_API_URL}/movie/200", json=MOVIE)
     aioclient_mock.get(
         f"{TMDB_API_URL}/search/tv",
-        json={"results": [{"id": 101, "name": "Das Boot – Die Serie"}, {"id": 100, "name": "Dark"}]},
+        json={
+            "results": [
+                {"id": 101, "name": "Das Boot – Die Serie"},
+                {"id": 100, "name": "Dark", "genre_ids": [1, 9], "vote_average": 8.4, "vote_count": 7000},
+            ]
+        },
     )
+    aioclient_mock.get(
+        f"{TMDB_API_URL}/genre/tv/list", json={"genres": [{"id": 1, "name": "Drama"}]}
+    )
+    aioclient_mock.get(f"{TMDB_API_URL}/genre/movie/list", status=500)
     aioclient_mock.get(
         f"{TMDB_API_URL}/search/movie", json={"results": [{"id": 200, "title": "Das Boot"}]}
     )

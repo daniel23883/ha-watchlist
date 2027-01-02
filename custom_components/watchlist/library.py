@@ -799,6 +799,7 @@ class WatchLibrary:
             if t.providers is None  # mit Version 0.1.0 hinzugefügt
             or (t.media_type == TYPE_TV and t.series_status is None)  # bis Version 0.2.0
             or (t.media_type == TYPE_TV and t.season_names is None)  # bis Version 0.5.0
+            or t.vote_count is None  # bis Version 0.8.2
             or now - datetime.fromisoformat(t.refreshed)
             >= (REFRESH_ENDED if t.ended or t.media_type == TYPE_MOVIE else REFRESH_RUNNING)
         ]
@@ -817,6 +818,7 @@ class WatchLibrary:
         for copy in self._copies(title):
             copy.refreshed = _now()
             copy.providers = copy.providers or []
+            copy.vote_count = copy.vote_count or 0
             if copy.media_type == TYPE_TV:
                 copy.season_names = copy.season_names or {}
             if copy.media_type == TYPE_TV and copy.series_status is None:
