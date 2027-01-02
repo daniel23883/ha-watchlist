@@ -342,6 +342,9 @@ async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_clien
     title = msg["result"]["title"]
     assert (title["last_seen"], title["watched"]) == ("2026-04-10", None)
     await send("delete", title_id=title["id"])
+    title = (await send("add", **show, status="dropped", watched="2026-04-10"))["result"]["title"]
+    assert (title["status"], title["last_seen"]) == ("dropped", "2026-04-10")
+    await send("delete", title_id=title["id"])
     title = (await send("add", **show, status="watched", rating=4))["result"]["title"]
     assert (title["status"], title["watched"], title["rating"]) == ("watched", None, 4)
     assert title["episode"] == 2
@@ -473,7 +476,8 @@ async def test_dropped(hass, entry, freezer, people):
     library.set_companions(mine, [anna])
     hers = library.get_tmdb(anna, "tv", 100)
     title = await call(hass, "set_status", title="Dark", status="dropped")
-    assert (title["status"], title["episode"], title["hint"], title["last_seen"]) == ("dropped", 1, None, None)
+    assert (title["status"], title["episode"], title["hint"]) == ("dropped", 1, None)
+    assert title["last_seen"] == mine.last_seen is not None  # der Tag bleibt stehen
     assert (library.unfinished(me), library.recent(me)) == ([], [])
     assert library.current_series(me) is None
     assert (hers.status, library.unfinished(anna)) == ("watching", [hers])
@@ -858,6 +862,32 @@ async def test_last_watched_date(hass, entry, people, freezer):
     assert mine.last_watched == moment
     library.set_watched_date(mine, "")
     assert (mine.last_seen, hers.last_seen) == (None, None)
+
+
+async def test_date_of_dropped_titles(hass, entry, people):
+    """„Zuletzt gesehen am“ unter „Abgebrochen“, nur für einen selbst."""
+    me, anna, _ = people
+    library = entry.runtime_data
+    await add_series(hass)
+    await call(hass, "set_progress", title="Dark", season=1, episode=1)
+    mine = library.titles[0]
+    library.set_companions(mine, [anna])
+    hers = library.get_tmdb(anna, "tv", 100)
+    library.set_watched_date(mine, "2026-04-20")
+    assert library.recent(me) == [mine]
+    library.set_status(mine, "dropped")
+    assert mine.last_seen == "2026-04-20"  # bleibt beim Abbrechen stehen
+    title = await call(hass, "set_watched_date", title="Dark", date="2026-04-22")
+    assert (title["last_seen"], title["watched"], title["status"]) == ("2026-04-22", None, "dropped")
+    assert hers.last_seen == "2026-04-20"
+    assert library.recent(me) == library.watched_in_year(me, 2026, "tv") == []
+    library.set_status(mine, "watching")
+    assert mine.last_seen == "2026-04-22"
+
+    film = await call(hass, "add_title", tmdb_id=200, media_type="movie", status="dropped")
+    assert film["last_seen"] is None
+    film = await call(hass, "set_watched_date", title="Das Boot", date="2026-04-01")
+    assert (film["last_seen"], film["finished"]) == ("2026-04-01", [])
 
 
 async def test_watching_film_together(hass, entry, people, freezer):

@@ -167,10 +167,10 @@ class Title(Details):
 
     @property
     def last_seen(self) -> str | None:
-        """Tag, nach dem „Zuletzt geschaut“ sortiert, None ohne Datum."""
+        """Tag, an dem zuletzt etwas davon gesehen wurde, None ohne Datum."""
         if self.status == STATUS_WATCHED:
             return self.watched
-        if self.status == STATUS_WATCHING and self.last_watched:
+        if self.status in (STATUS_WATCHING, STATUS_DROPPED) and self.last_watched:
             moment = datetime.fromisoformat(self.last_watched)
             return dt_util.as_local(moment).date().isoformat()
         return None
@@ -334,9 +334,13 @@ class WatchLibrary:
         )
 
     def recent(self, user_id: str) -> list[Title]:
-        """Titel mit Datum, der zuletzt geschaute zuerst."""
+        """Titel mit Datum, der zuletzt geschaute zuerst. Abgebrochene gehören nicht dazu."""
         return sorted(
-            (t for t in self.titles_of(user_id) if t.last_seen),
+            (
+                t
+                for t in self.titles_of(user_id)
+                if t.last_seen and t.status != STATUS_DROPPED
+            ),
             key=lambda t: (
                 t.last_seen,
                 t.last_watched if t.status == STATUS_WATCHING else t.status_changed,
@@ -475,7 +479,7 @@ class WatchLibrary:
             self._apply_progress(title, *progress, by_hand=True)
         if watched is not None and status == STATUS_WATCHED:
             title.watched = _watched_date(watched)
-        if watched and status == STATUS_WATCHING:
+        if watched and status in (STATUS_WATCHING, STATUS_DROPPED):
             title.last_watched = _moment_of(_watched_date(watched))
         self._insert(title)
         if companions:
@@ -703,8 +707,8 @@ class WatchLibrary:
 
     @callback
     def set_watched_date(self, title: Title, value: str) -> None:
-        """„Gesehen am“ oder bei laufenden Serien „Zuletzt gesehen am“, leer löscht das Datum."""
-        if title.status == STATUS_WATCHING:
+        """„Gesehen am“, außerhalb von „Gesehen“ „Zuletzt gesehen am“. Leer löscht das Datum."""
+        if title.status in (STATUS_WATCHING, STATUS_DROPPED):
             self._set_last_watched(title, _watched_date(value))
             self._changed()
             return
@@ -721,6 +725,8 @@ class WatchLibrary:
         if day == before:
             return  # Die Uhrzeit von „Eine Folge weiter“ bleibt
         title.last_watched = _moment_of(day)
+        if title.status == STATUS_DROPPED:
+            return  # Abgebrochen hat man nur für sich
         for user_id in title.companions:
             other = self.get_tmdb(user_id, title.media_type, title.tmdb_id)
             # Wer schon weiter ist oder die Serie nicht gerade schaut, behält sein Datum.
