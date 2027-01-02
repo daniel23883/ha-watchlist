@@ -68,6 +68,7 @@ const stars = (rating) => "★".repeat(rating) + "☆".repeat(5 - rating);
 const num = (n, digits = 0) => n.toLocaleString("de-DE", { maximumFractionDigits: digits });
 // Datum JJJJ-MM-TT ohne Umweg über die Zeitzone
 const formatDate = (day) => (day ? day.split("-").reverse().map(Number).join(".") : "");
+const dateLabel = (status) => `${status === "watching" ? "Zuletzt gesehen am" : "Gesehen am"} (optional)`;
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -679,6 +680,7 @@ class WatchlistPanel extends HTMLElement {
     const together = t.companions.map((id) => this._personName(id)).filter(Boolean).join(", ");
     const lines = showList ? [LIST_LABEL[t.status]] : [];
     if (series && (watching || t.status === "dropped")) lines.push(withName(progressText(t), t.episode_name));
+    if (watching && t.last_seen) lines.push(`Gesehen am ${formatDate(t.last_seen)}`);
     if (watching && t.hint && !this._nextHint(t)) lines.push(HINTS[t.hint]);
     if (t.status === "watchlist" || (t.status === "dropped" && !series)) lines.push([TYPE_LABEL[t.media_type], t.year].filter(Boolean).join(" · "));
     if (t.status === "watched") lines.push(t.watched ? formatDate(t.watched) : "Ohne Datum");
@@ -825,8 +827,8 @@ class WatchlistPanel extends HTMLElement {
       <select id="status">${listsFor(type).map((l) => `<option value="${l.key}">${l.label}</option>`).join("")}</select></div>`;
   }
 
-  _dateField() {
-    return `<div class="field" id="watched-field"><label for="watched">Gesehen am (optional)</label>
+  _dateField(status) {
+    return `<div class="field" id="watched-field"><label for="watched" id="watched-label">${dateLabel(status)}</label>
       <div class="row"><input type="date" id="watched" max="${today()}"><button class="flat" id="watched-today">Heute</button></div><div class="sub earlier" id="earlier" hidden></div></div>`;
   }
 
@@ -975,7 +977,7 @@ class WatchlistPanel extends HTMLElement {
       ${this._ratingField()}
       ${this._tagsField()}
       ${this._notesField(t.notes)}
-      ${this._dateField()}`;
+      ${this._dateField(t.status)}`;
     const dlg = this._showDialog({ type: "detail", id }, t.title, `
       ${this._titleHtml(t, t.media_type === "tv"
         ? `<div class="section"><h3>Ganze Serie</h3>${whole}</div>
@@ -985,9 +987,9 @@ class WatchlistPanel extends HTMLElement {
     dlg.querySelector("#status").addEventListener("change", (ev) => this._change("update", id, { status: ev.target.value }));
     dlg.querySelector("#watched").addEventListener("change", (ev) => this._change("update", id, { watched: ev.target.value }));
     dlg.querySelector("#watched-today").addEventListener("click", () => {
-      const { watched } = this._title(id);
+      const { status, watched } = this._title(id);
       // Ein älteres Datum bleibt als frühere Sichtung gespeichert
-      this._change("update", id, watched && watched !== today() ? { watched_again: true } : { watched: today() });
+      this._change("update", id, status === "watched" && watched && watched !== today() ? { watched_again: true } : { watched: today() });
     });
     dlg.querySelector("#notes").addEventListener("blur", () => this._saveNotes());
     const tagName = dlg.querySelector("#tag-name");
@@ -1022,10 +1024,12 @@ class WatchlistPanel extends HTMLElement {
     if (!t) { this._closeDialog(); return; }
     this._$("#status").value = t.status;
     const watched = this._$("#watched");
-    this._$("#watched-field").hidden = t.status !== "watched";
+    const done = t.status === "watched";
+    this._$("#watched-field").hidden = !done && t.status !== "watching";
+    this._$("#watched-label").textContent = dateLabel(t.status);
     watched.max = today();
-    if (this.shadowRoot.activeElement !== watched) watched.value = t.watched || "";
-    this._$("#watched-today").textContent = t.watched && t.watched !== today() ? "Heute nochmal" : "Heute";
+    if (this.shadowRoot.activeElement !== watched) watched.value = t.last_seen || "";
+    this._$("#watched-today").textContent = done && t.watched && t.watched !== today() ? "Heute nochmal" : "Heute";
     const earlier = this._$("#earlier");
     earlier.hidden = !t.earlier.length;
     earlier.innerHTML = `Früher gesehen: ${t.earlier.map((day) =>
@@ -1208,12 +1212,12 @@ class WatchlistPanel extends HTMLElement {
       errEl.textContent = "";
       extra.innerHTML = "";
       if (state.status === "watchlist") return;
-      const watched = state.status === "watched";
-      extra.innerHTML = `<div id="episodes"></div>${this._ratingField()}${watched ? this._dateField() : ""}${this._notesField(state.notes)}`;
+      const dated = state.status !== "dropped";
+      extra.innerHTML = `<div id="episodes"></div>${this._ratingField()}${dated ? this._dateField(state.status) : ""}${this._notesField(state.notes)}`;
       if (t.media_type === "tv") renderEpisodes();
       renderRating();
       extra.querySelector("#notes").addEventListener("input", (ev) => { state.notes = ev.target.value; });
-      if (!watched) return;
+      if (!dated) return;
       const date = extra.querySelector("#watched");
       date.value = state.watched;
       date.addEventListener("change", () => { state.watched = date.value; });
@@ -1237,7 +1241,7 @@ class WatchlistPanel extends HTMLElement {
         Object.assign(data, { season: state.season, episode: state.episode });
       }
       if (state.status !== "watchlist") Object.assign(data, { rating: state.rating, notes: state.notes });
-      if (state.status === "watched") data.watched = state.watched;
+      if (["watching", "watched"].includes(state.status)) data.watched = state.watched;
       errEl.textContent = "";
       save.disabled = true;
       try {

@@ -182,7 +182,7 @@
     },
     "set_watched_date": {
       "name": "Set watched date",
-      "description": "Sets the date of a watched title. Empty removes it.",
+      "description": "Sets the date of a watched title, or when you last watched a series you are watching. Empty removes it.",
       "fields": {
         "title": {
           "name": "Title",
@@ -313,8 +313,8 @@
     "undo_impossible": {
       "message": "\"{title}\" has changed since then, undo is no longer possible."
     },
-    "date_only_watched": {
-      "message": "Only watched titles have a watched date."
+    "date_not_possible": {
+      "message": "Only watched titles and series you are watching have a date."
     },
     "date_invalid": {
       "message": "Invalid date: {date}"

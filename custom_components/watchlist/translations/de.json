@@ -182,7 +182,7 @@
     },
     "set_watched_date": {
       "name": "„Gesehen am“ setzen",
-      "description": "Setzt das Datum eines gesehenen Titels. Leer löscht es.",
+      "description": "Setzt das Datum eines gesehenen Titels, bei laufenden Serien „Zuletzt gesehen am“. Leer löscht es.",
       "fields": {
         "title": {
           "name": "Titel",
@@ -313,8 +313,8 @@
     "undo_impossible": {
       "message": "„{title}“ wurde inzwischen geändert, Rückgängig geht nicht mehr."
     },
-    "date_only_watched": {
-      "message": "„Gesehen am“ gibt es nur bei gesehenen Titeln."
+    "date_not_possible": {
+      "message": "Ein Datum gibt es nur unter „Gesehen“ und „Schaue ich gerade“."
     },
     "date_invalid": {
       "message": "Ungültiges Datum: {date}"

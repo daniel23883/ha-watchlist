@@ -90,6 +90,14 @@ def _watched_date(value: str) -> str | None:
     return parsed.isoformat()
 
 
+def _moment_of(day: str | None) -> str | None:
+    """Zeitpunkt zu einem von Hand eingetragenen Tag: heute jetzt, sonst mittags."""
+    if day is None or day == _today():
+        return day and _now()
+    noon = datetime.fromisoformat(f"{day}T12:00:00").replace(tzinfo=dt_util.get_default_time_zone())
+    return dt_util.as_utc(noon).isoformat()
+
+
 @dataclass
 class Title(Details):
     """Eine Serie oder ein Film in den Listen einer Person."""
@@ -109,7 +117,7 @@ class Title(Details):
     added: str = field(default_factory=_now)
     status_changed: str = field(default_factory=_now)
     progress_changed: str | None = None
-    last_watched: str | None = None  # zuletzt „Eine Folge weiter“, Nachträge zählen nicht
+    last_watched: str | None = None  # zuletzt „Eine Folge weiter“ oder von Hand eingetragen
     # Zuletzt erschienene Folge bei der letzten eigenen Änderung: Erst was danach erscheint, ist neu
     noticed: list[int] | None = None
     refreshed: str = field(default_factory=_now)
@@ -380,7 +388,8 @@ class WatchLibrary:
     def summary(self, title: Title) -> dict[str, Any]:
         """Die eigenen Angaben in Kürze, zum Auslesen aller Titel."""
         keys = ("id", "tmdb_id", "media_type", "title", "year", "status", "season", "episode")
-        return {key: getattr(title, key) for key in (*keys, "rating", "watched", "notes", "tags")}
+        keys += ("rating", "watched", "last_seen", "notes", "tags")
+        return {key: getattr(title, key) for key in keys}
 
     # Folgentitel -----------------------------------------------------
 
@@ -466,6 +475,8 @@ class WatchLibrary:
             self._apply_progress(title, *progress, by_hand=True)
         if watched is not None and status == STATUS_WATCHED:
             title.watched = _watched_date(watched)
+        if watched and status == STATUS_WATCHING:
+            title.last_watched = _moment_of(_watched_date(watched))
         self._insert(title)
         if companions:
             self._apply_companions(title, companions)
@@ -692,20 +703,41 @@ class WatchLibrary:
 
     @callback
     def set_watched_date(self, title: Title, value: str) -> None:
-        """„Gesehen am“ setzen, ein leerer Text löscht das Datum."""
+        """„Gesehen am“ oder bei laufenden Serien „Zuletzt gesehen am“, leer löscht das Datum."""
+        if title.status == STATUS_WATCHING:
+            self._set_last_watched(title, _watched_date(value))
+            self._changed()
+            return
         if title.status != STATUS_WATCHED:
-            raise _error("date_only_watched")
+            raise _error("date_not_possible")
         before = title.watched
         title.watched = _watched_date(value)
         title.earlier = [d for d in title.earlier if d != title.watched]
         self._share_date(title, before)
         self._changed()
 
+    def _set_last_watched(self, title: Title, day: str | None) -> None:
+        before = title.last_seen
+        if day == before:
+            return  # Die Uhrzeit von „Eine Folge weiter“ bleibt
+        title.last_watched = _moment_of(day)
+        for user_id in title.companions:
+            other = self.get_tmdb(user_id, title.media_type, title.tmdb_id)
+            # Wer schon weiter ist oder die Serie nicht gerade schaut, behält sein Datum.
+            if (
+                other is None
+                or other.status != STATUS_WATCHING
+                or other.position != title.position
+            ):
+                continue
+            if other.last_seen == before or (day and day > (other.last_seen or "")):
+                other.last_watched = title.last_watched
+
     @callback
     def watch_again(self, title: Title) -> None:
         """Heute noch einmal gesehen, das bisherige Datum bleibt gespeichert."""
         if title.status != STATUS_WATCHED:
-            raise _error("date_only_watched")
+            raise _error("date_not_possible")
         self._finish(title, _today())
         self._share(title)
         self._changed()

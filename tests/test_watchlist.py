@@ -338,6 +338,10 @@ async def test_websocket_and_panel(hass, tmdb, entry, hass_ws_client, hass_clien
     title = msg["result"]["title"]
     assert (title["status"], title["season"], title["episode"]) == ("watching", 2, 1)
     await send("delete", title_id=title["id"])
+    msg = await send("add", **show, status="watching", season=1, episode=1, watched="2026-04-10")
+    title = msg["result"]["title"]
+    assert (title["last_seen"], title["watched"]) == ("2026-04-10", None)
+    await send("delete", title_id=title["id"])
     title = (await send("add", **show, status="watched", rating=4))["result"]["title"]
     assert (title["status"], title["watched"], title["rating"]) == ("watched", None, 4)
     assert title["episode"] == 2
@@ -612,7 +616,7 @@ async def test_notes_and_reading_titles(hass, entry, people):
     assert dark == {
         **{"id": library.titles[0].id, "tmdb_id": 100, "media_type": "tv", "title": "Dark"},
         **{"year": 2017, "status": "watched", "season": 2, "episode": 2, "rating": None},
-        **{"watched": None, "notes": "Bis\nzum Ende", "tags": []},
+        **{"watched": None, "last_seen": None, "notes": "Bis\nzum Ende", "tags": []},
     }
     assert await read(status="watchlist") == await read(media_type="movie") == [boat]
     assert await read(status="dropped") == []
@@ -817,6 +821,43 @@ async def test_watching_series_together(hass, entry, people):
     library.remove(mine)
     assert his.companions == []
     assert len(library.titles) == 2
+
+
+async def test_last_watched_date(hass, entry, people, freezer):
+    """„Zuletzt gesehen am“ bei laufenden Serien, auch von Hand und bei den Mitschauenden."""
+    me, anna, ben = people
+    library = entry.runtime_data
+    freezer.move_to("2026-05-01 12:00:00")
+    await add_series(hass)
+    with pytest.raises(ServiceValidationError):  # Merkliste
+        await call(hass, "set_watched_date", title="Dark", date="2026-04-30")
+    title = await call(hass, "set_progress", title="Dark", season=1, episode=1)
+    assert title["last_seen"] is None
+    mine = library.titles[0]
+    library.set_companions(mine, [anna, ben])
+    hers, his = (library.get_tmdb(u, "tv", 100) for u in (anna, ben))
+    library.set_progress(his, 1, 1)
+    his.companions = [me, anna]
+
+    title = await call(hass, "set_watched_date", title="Dark", date="2026-04-20")
+    assert (title["last_seen"], title["watched"], title["status"]) == ("2026-04-20", None, "watching")
+    assert hers.last_seen == his.last_seen == "2026-04-20"
+    library.set_watched_date(hers, "2026-04-18")  # Korrektur gilt für alle
+    assert mine.last_seen == his.last_seen == "2026-04-18"
+    his.last_watched = "2026-04-25T10:00:00+00:00"
+    library.set_watched_date(mine, "2026-04-19")  # ein neueres eigenes Datum bleibt
+    assert (hers.last_seen, his.last_seen) == ("2026-04-19", "2026-04-25")
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "set_watched_date", title="Dark", date="2026-05-02")
+    assert library.watched_in_year(me, 2026, "tv") == []
+
+    library.advance(mine)
+    moment = mine.last_watched
+    assert mine.last_seen == "2026-05-01"
+    library.set_watched_date(mine, "2026-05-01")  # derselbe Tag ändert nichts
+    assert mine.last_watched == moment
+    library.set_watched_date(mine, "")
+    assert (mine.last_seen, hers.last_seen) == (None, None)
 
 
 async def test_watching_film_together(hass, entry, people, freezer):

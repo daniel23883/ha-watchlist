@@ -65,8 +65,9 @@ geschaute Serie zuerst.
 „Eine Folge weiter“ kannst du direkt nach dem Tippen
 rückgängig machen, das gilt dann auch bei den Mitschauenden.
 
-Unter „Zuletzt geschaut“ zählt bei Filmen und fertigen Serien „Gesehen am“, bei laufenden Serien der Tag,
-an dem du zuletzt „Eine Folge weiter“ getippt hast. Nachträge ohne Datum erscheinen dort nicht.
+Unter „Zuletzt geschaut“ zählt bei Filmen und fertigen Serien „Gesehen am“, bei laufenden Serien
+„Zuletzt gesehen am“. Das füllt „Eine Folge weiter“ selbst aus, und du kannst es im Titel ändern.
+Nachträge ohne Datum erscheinen dort nicht.
 
 Ein „Gesehen am“ geht dabei nicht verloren: Frühere Daten bleiben gespeichert, und die Statistik zählt
 den Titel in jedem Jahr, in dem du ihn beendet hast. Wechselst du noch am selben Tag zurück, gilt das
@@ -109,7 +110,7 @@ alle Benutzer von Home Assistant sichtbar.
 | `watchlist.set_progress` | Zuletzt gesehene Staffel und Folge eintragen |
 | `watchlist.next_episode` | Eine Folge weiter |
 | `watchlist.rate` | 1 bis 5 Sterne vergeben, 0 entfernt die Bewertung |
-| `watchlist.set_watched_date` | „Gesehen am“ eintragen |
+| `watchlist.set_watched_date` | „Gesehen am“ eintragen, bei laufenden Serien „Zuletzt gesehen am“ |
 | `watchlist.set_notes` | Notizen schreiben, ein leerer Text löscht sie |
 | `watchlist.change_tags` | Tags vergeben (`add`) und entfernen (`remove`), neue werden angelegt |
 | `watchlist.change_companions` | „Zusammen mit“ setzen: Personen hinzufügen (`add`) und entfernen (`remove`) |
